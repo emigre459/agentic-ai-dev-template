@@ -133,3 +133,50 @@ def test_red_flags_cover_the_stack_failure_modes(phrase: str) -> None:
 )
 def test_skill_drops_the_opt_in_wording(phrase: str) -> None:
     assert phrase not in _flat(_SKILL)
+
+
+# --- build-from-issue references/stacked-prs.md ---
+
+
+def test_reference_title_and_intro_plan_up_front() -> None:
+    title = _BUILD_REF.read_text(encoding="utf-8").splitlines()[0]
+    assert title == "# Stacked PRs: planned up front when one review would miss things"
+    intro = _flat(_BUILD_REF).split("## Contents", 1)[0]
+    assert "planned up front" in intro
+    assert "One PR is the default" not in intro
+
+
+def test_reference_missing_extension_never_becomes_one_pr_quietly() -> None:
+    section = _section(_BUILD_REF, "## The `gh stack` extension")
+    assert "Without the extension, deliver the plan as one PR" not in section
+    assert _GH_STACK_NONE in section
+
+
+def test_reference_when_to_stack_is_a_default() -> None:
+    section = _section(_BUILD_REF, "## When to stack")
+    assert "the plan is a stack" in section
+    assert "Offer a stack" not in section
+
+
+def test_reference_dont_stack_items_are_the_none_reasons() -> None:
+    section = _section(_BUILD_REF, "## Don't stack")
+    assert "A plan may still record" not in section
+    assert "`Stack: none - <reason>`" in section
+
+
+def test_reference_forbids_splitting_after_the_fact() -> None:
+    section = _section(_BUILD_REF, "## How to split into layers")
+    assert "Never split after the fact" in section
+
+
+def test_reference_plan_format_requires_a_decision() -> None:
+    section = _section(_BUILD_REF, "## Plan format")
+    assert "Every plan carries either" in section
+    assert "When the user picks a stack" not in section
+
+
+@pytest.mark.parametrize(
+    "phrase", ["opt-in", "One PR is the default", "Offer a stack", "offers a stack"]
+)
+def test_reference_drops_the_opt_in_wording(phrase: str) -> None:
+    assert phrase not in _flat(_BUILD_REF)

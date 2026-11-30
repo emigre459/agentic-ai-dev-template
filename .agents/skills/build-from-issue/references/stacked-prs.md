@@ -1,4 +1,4 @@
-# Stacked PRs: opt-in, for a plan one review would miss things in
+# Stacked PRs: planned up front when one review would miss things
 
 A **stack** is a chain of small PRs, each based on the one below it, so the reviewer
 sees one layer's diff at a time. The point is **review quality**: a reviewer (an AI
@@ -6,11 +6,14 @@ one included) finds more on smaller, coherent layers than on one large diff that
 mixes related changes. The cost is time: a stack stays open longer and every
 restack touches the layers above.
 
-**One PR is the default; the author decides.** `build-from-issue` offers a stack at
-plan review (Step 3) only when it is warranted. This file covers this skill's side:
-whether to stack, how to split, the plan's `## Stack` section, building and
-finalizing. Once the PRs exist, `resolve-pr-concerns` drives the stack's review, CI
-and landing (its own `references/stacked-prs.md`).
+**A stack is planned up front whenever the plan warrants one.** Every plan records a
+stack decision (`build-from-issue` Step 3): when the signals below fire, the plan
+carries the layer split and the user approves or overrides it at plan review; a plan
+that doesn't stack says why. Big work is never built as one branch and split
+afterward. This file covers this skill's side: whether to stack, how to split, the
+plan's `## Stack` section, building and finalizing. Once the PRs exist,
+`resolve-pr-concerns` drives the stack's review, CI and landing (its own
+`references/stacked-prs.md`).
 
 ## Contents
 
@@ -20,7 +23,8 @@ Plan format · Building · Finalize · After finalize: review and landing · Got
 ## The `gh stack` extension (the user installs it)
 
 Stacks are built with GitHub's `gh stack` CLI extension (`github/gh-stack`, MIT; a
-public preview). **Before offering a stack, check it is installed:**
+public preview). **When a plan warrants a stack, check it is installed while writing
+the plan:**
 
 ```bash
 gh stack --help
@@ -33,18 +37,22 @@ gh extension install github/gh-stack
 npx skills add github/gh-stack    # optional: the extension's own agent skill
 ```
 
-The agent never installs CLI extensions or system tools on the user's machine itself. Without the
-extension, deliver the plan as one PR (or wait for the user to install it).
+The agent never installs CLI extensions or system tools on the user's machine itself. A missing
+extension never quietly becomes one PR: stop at plan review and wait for the user to
+install it. Deliver one PR only if the user explicitly chooses to, and record
+`Stack: none - gh stack not installed (user chose one PR)` in the plan.
 
 ## When to stack
 
-Offer a stack when the plan is **complex enough that even an AI reviewer would likely
-miss how its changes relate** to each other in one diff. Rough signals, not rules:
+When the plan is **complex enough that even an AI reviewer would likely miss how its
+changes relate** to each other in one diff, the plan is a stack: write the layer
+split into the plan up front, and the user approves or overrides it at plan review.
+The signals:
 several concerns a reviewer could approve separately (for example 5 or more tasks
 across distinct parts of the code), or a large expected diff (on the order of 2k
 changed lines of production code).
 
-**Hard limits** — a stack outside them is not offered:
+**Hard limits** — a stack outside them is not planned:
 
 - **At most 4 layers** (2–4; one layer is just a PR).
 - **Every layer comes from this one planned card** and is conceptually related to the
@@ -65,10 +73,17 @@ Estimate the file count at plan time from the plan's file list; verify it before
 4. **Can't split into green layers**: no split exists where every layer passes CI on
    its own (e.g. a rename whose every reader must change in the same commit).
 
-A plan may still record the decision explicitly with `Stack: none - <reason>`.
+These four, the hard limits above, a plan below the signals (two reviewable concerns
+that stay under them is still one PR) and the user's override at plan review are the
+valid reasons for `Stack: none - <reason>`.
 
 ## How to split into layers
 
+- **Never split after the fact.** The layers are planned before the first
+  implementation commit. A one-PR plan that outgrows the signals mid-build stops,
+  and with the user's go-ahead its remaining tasks are re-planned as layers above
+  the committed work (whose branch becomes L1). Layers cut from a finished branch
+  don't stay green on their own.
 - **Consecutive plan tasks, in dependency order**: foundations at the bottom, then the
   code that uses them, then wiring, then docs.
 - **Each layer passes CI on its own** — lint, coverage with its gate, security. A
@@ -88,8 +103,9 @@ A plan may still record the decision explicitly with `Stack: none - <reason>`.
 
 ## Plan format
 
-When the user picks a stack, `writing-plans` adds this section and orders the plan's
-tasks by layer. A plan without a `## Stack` section is a single PR.
+Every plan carries either this section, with the plan's tasks ordered by layer, or a
+`Stack: none - <reason>` line (a single PR). A plan with neither isn't ready for plan
+review.
 
 ```markdown
 ## Stack

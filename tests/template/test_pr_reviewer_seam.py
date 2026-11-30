@@ -575,7 +575,7 @@ def test_build_from_issue_drops_the_finishing_menu_and_product_leftovers(
 def test_build_from_issue_stack_reference_keeps_the_policy() -> None:
     text = _flat(_BUILD_STACK_REF)
     for phrase in (
-        "One PR is the default",
+        "planned up front",
         "4 layers",
         "300 files",
         "/plan-issues",
