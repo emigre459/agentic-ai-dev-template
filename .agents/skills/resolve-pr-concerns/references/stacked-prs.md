@@ -2,10 +2,10 @@
 
 A **stack** is a chain of small PRs, each based on the one below it, so the reviewer
 sees one layer's diff at a time and finds more on each. It is built with GitHub's
-`gh stack` CLI extension (`github/gh-stack`, a public preview). One PR is the
-default; `build-from-issue` decides at plan review whether a card is stacked, within
-hard limits: **at most 4 layers**, every layer from the same planned card, and
-**fewer than 300 files** changed across the whole stack. This file covers what
+`gh stack` CLI extension (`github/gh-stack`, a public preview). `build-from-issue`
+plans a stack up front whenever the plan warrants one, and every plan records that
+decision at plan review, within hard limits: **at most 4 layers**, every layer from
+the same planned card, and **fewer than 300 files** changed across the whole stack. This file covers what
 `resolve-pr-concerns` does once a stack exists: reviewing, fixing, CI and landing.
 
 ## Contents

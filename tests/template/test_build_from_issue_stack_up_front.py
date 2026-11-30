@@ -180,3 +180,12 @@ def test_reference_plan_format_requires_a_decision() -> None:
 )
 def test_reference_drops_the_opt_in_wording(phrase: str) -> None:
     assert phrase not in _flat(_BUILD_REF)
+
+
+# --- resolve-pr-concerns references/stacked-prs.md ---
+
+
+def test_resolve_reference_agrees_stacks_are_planned_up_front() -> None:
+    intro = _flat(_RESOLVE_REF).split("## Contents", 1)[0]
+    assert "One PR is the default" not in intro
+    assert "plans a stack up front" in intro
