@@ -75,7 +75,8 @@ Estimate the file count at plan time from the plan's file list; verify it before
 
 These four, the hard limits above, a plan below the signals (two reviewable concerns
 that stay under them is still one PR) and the user's override at plan review are the
-valid reasons for `Stack: none - <reason>`.
+valid reasons for `Stack: none - <reason>`. Work past the 300-file or 4-layer limit
+stops at plan review for a card split via `/plan-issues`; it is not built as one PR.
 
 ## How to split into layers
 

@@ -515,7 +515,7 @@ def test_the_pr_round_budget_is_scoped_away_from_a_local_reviewer() -> None:
     )
 
 
-# --- build-from-issue: the downstream improvements, and opt-in stacked PRs ---
+# --- build-from-issue: the downstream improvements, and stacked PRs planned up front ---
 
 _BUILD_STACK_REF = _SKILLS / "build-from-issue" / "references" / "stacked-prs.md"
 
@@ -536,7 +536,7 @@ _BUILD_STACK_REF = _SKILLS / "build-from-issue" / "references" / "stacked-prs.md
         "explain-diff-merge-review",
         # Step 11b: posting to Slack is opt-in.
         "off by default",
-        # Stacked PRs are opt-in, documented in this skill's own reference.
+        # Stacked PRs are planned up front, documented in this skill's own reference.
         "references/stacked-prs.md",
         "gh stack --help",
         # Step 12: merge-ready is a report built from actual check results.

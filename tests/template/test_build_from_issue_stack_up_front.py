@@ -21,6 +21,7 @@ _SKILLS = _REPO / ".agents" / "skills"
 _SKILL = _SKILLS / "build-from-issue" / "SKILL.md"
 _BUILD_REF = _SKILLS / "build-from-issue" / "references" / "stacked-prs.md"
 _RESOLVE_REF = _SKILLS / "resolve-pr-concerns" / "references" / "stacked-prs.md"
+_PLAN_ISSUES = _SKILLS / "plan-issues" / "SKILL.md"
 _GH_STACK_NONE = "`Stack: none - gh stack not installed (user chose one PR)`"
 
 
@@ -80,9 +81,19 @@ def test_step_3_keeps_the_guardrails_as_none_reasons() -> None:
         "hotfix",
         "each green",
         "below the stack signals",
-        "your override at plan review",
+        "the user's override at plan review",
     ):
         assert phrase in step_3, phrase
+
+
+def test_step_3_only_the_user_overrides_a_stack() -> None:
+    """In this skill "you" is the agent; the agent never opts out on its own."""
+    assert "your override" not in _section(_SKILL, "## Step 3:")
+
+
+def test_step_3_over_the_limits_splits_the_card_not_one_pr() -> None:
+    step_3 = _section(_SKILL, "## Step 3:")
+    assert "is not built as one PR" in step_3
 
 
 def test_step_3_missing_gh_stack_stops_at_plan_review() -> None:
@@ -189,3 +200,15 @@ def test_resolve_reference_agrees_stacks_are_planned_up_front() -> None:
     intro = _flat(_RESOLVE_REF).split("## Contents", 1)[0]
     assert "One PR is the default" not in intro
     assert "plans a stack up front" in intro
+
+
+def test_reference_over_the_limits_splits_the_card_not_one_pr() -> None:
+    assert "is not built as one PR" in _section(_BUILD_REF, "## Don't stack")
+
+
+# --- plan-issues ---
+
+
+def test_plan_issues_counts_a_planned_stack_as_one_pr() -> None:
+    """A big card ships as a stack, so "one card = one PR" must not force a split."""
+    assert "counts as one PR" in _flat(_PLAN_ISSUES)

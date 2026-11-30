@@ -91,7 +91,12 @@ back to one PR when `gh stack` isn't installed.
   the default; the author decides" for "planned up front when the signals fire; the
   user approves or overrides at plan review", and its Plan format says every plan
   carries either the section or the `Stack: none` line. `resolve-pr-concerns`'
-  intro line follows suit. `plan-issues` has no stack wording; no change.
+  intro line follows suit. `plan-issues`' "one card = one PR" rule gains a
+  qualifier that a stack planned for one card counts as one PR (found in review: it
+  would otherwise push big work into several cards instead of a stack).
+- **Over the hard limits** (found in review): work past the 300-file or 4-layer
+  limit stops at plan review for a card split via `/plan-issues`; it is never built
+  as one oversized PR.
 
 ## Left to the builder
 
