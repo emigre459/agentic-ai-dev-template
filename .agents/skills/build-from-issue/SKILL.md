@@ -19,7 +19,7 @@ Orchestrator skill for taking a GitHub issue (typically brief) all the way to a 
 - Branch finalization (test verification, PR creation, worktree cleanup) → `superpowers:finishing-a-development-branch` — but **this skill always picks "push + create PR"**; do not present its menu (Step 11)
 - PR-side follow-up → `resolve-pr-concerns` (sibling skill in this repo); for individual reviewer comments lean on `superpowers:receiving-code-review`
 - Backstop discipline → `superpowers:verification-before-completion` (no completion claim without fresh evidence) and `superpowers:systematic-debugging` (when E2E or acceptance reveals a regression)
-- Stacked delivery (opt-in, rare) → `references/stacked-prs.md` (when to stack, how to split, the plan's `## Stack` section, building, finalize) and GitHub's `gh stack` CLI extension, which the **user** installs
+- Stacked delivery (planned up front when the plan warrants it) → `references/stacked-prs.md` (when to stack, how to split, the plan's `## Stack` section, building, finalize) and GitHub's `gh stack` CLI extension, which the **user** installs
 
 ## Workflow
 
@@ -39,7 +39,7 @@ digraph build_from_issue {
     "1g. Claim issue + epic\n(assignment discipline)" [shape=box];
     "2. Read-back gate (AskUserQuestion)" [shape=box];
     "2b. Open-PR / vuln-fix guard\n(AskUserQuestion if related/security PRs or alerts)" [shape=box];
-    "3. superpowers:brainstorming\n→ spec + plan (stack offered only if warranted)" [shape=box];
+    "3. superpowers:brainstorming\n→ spec + plan (stack decision recorded)" [shape=box];
     "4. Parallelization check\n(any fan-out/join?)" [shape=diamond];
     "4a. Justify + confirm + worktrees" [shape=box];
     "5. Execute plan" [shape=box];
@@ -69,7 +69,7 @@ digraph build_from_issue {
     "1c. Mismatch gate (AskUserQuestion):\nworktree off main + link, or this branch?" -> "1e. Name the current branch;\nwork proceeds here" [label="stay on current branch"];
     "1d. gh issue develop → linked branch\n+ superpowers:using-git-worktrees" -> "1f. Parent-epic context + repo-staleness gate";
     "1e. Name the current branch;\nwork proceeds here" -> "1f. Parent-epic context + repo-staleness gate";
-    "1f. Parent-epic context + repo-staleness gate" -> "1g. Claim issue + epic\n(assignment discipline)" -> "2. Read-back gate (AskUserQuestion)" -> "2b. Open-PR / vuln-fix guard\n(AskUserQuestion if related/security PRs or alerts)" -> "3. superpowers:brainstorming\n→ spec + plan (stack offered only if warranted)" -> "4. Parallelization check\n(any fan-out/join?)";
+    "1f. Parent-epic context + repo-staleness gate" -> "1g. Claim issue + epic\n(assignment discipline)" -> "2. Read-back gate (AskUserQuestion)" -> "2b. Open-PR / vuln-fix guard\n(AskUserQuestion if related/security PRs or alerts)" -> "3. superpowers:brainstorming\n→ spec + plan (stack decision recorded)" -> "4. Parallelization check\n(any fan-out/join?)";
     "4. Parallelization check\n(any fan-out/join?)" -> "4a. Justify + confirm + worktrees" [label="yes"];
     "4. Parallelization check\n(any fan-out/join?)" -> "5. Execute plan" [label="no"];
     "4a. Justify + confirm + worktrees" -> "5. Execute plan";
@@ -303,7 +303,7 @@ Immediately after the read-back — **before** brainstorming — scan the repo f
 
 **Always surface the doc's review-attention areas alongside the link — don't wait to be asked.** In the same message as the link, list the **specific judgment calls** that could reasonably have gone another way, where the user's eye changes the outcome: value/representation semantics you chose, fields deliberately left null/empty, scope calls (something dropped, deferred, or folded in), a surface placed here rather than there, and anything where you picked one of two defensible readings. Keep it to roughly 3–5 bullets, each naming the choice **and** its alternative. Skip parts that only restate the issue.
 
-**Offer a stack only when one review would likely miss related changes (opt-in).** One PR is the default, and the author decides. At plan review, if the plan is complex enough that even an AI reviewer would likely miss how its changes relate (rough signals, not rules: several separately reviewable concerns, or a large expected diff), offer to deliver it as a stack of PRs, within hard limits: **at most 4 layers**, every layer from this one planned card, and **fewer than 300 files changed across the whole stack** (more than that means the card is too big: split it via `/plan-issues`, don't stack harder). Never offer one for docs/config-only work, a hotfix, or a change that can't be split into layers that are each green. **Before offering, check `gh stack --help`.** If the extension is missing, say so plainly and give the user the commands to run themselves — `gh extension install github/gh-stack` (and, optionally, its agent skill: `npx skills add github/gh-stack`). Never install CLI extensions or system tools on the user's machine yourself. If the user picks a stack, `writing-plans` adds a `## Stack` section and orders the tasks by layer; read `references/stacked-prs.md` for the policy, the plan format and the build/finalize steps. A plan without a `## Stack` section is a single PR.
+**Every plan records a stack decision.** Tell `writing-plans` that the plan must carry either a `## Stack` section (the layer split, tasks ordered by layer) or a `Stack: none - <reason>` line. A plan with neither isn't ready for plan review: add the decision before sharing the link. **When the signals fire, the plan is a stack** — the plan is complex enough that even an AI reviewer would likely miss how its changes relate in one diff: several separately reviewable concerns (for example 5 or more tasks across distinct parts of the code), or a large expected diff (on the order of 2k changed lines of production code). Then write the layer split into the plan up front, and list it among the plan-review judgment calls; the user approves or overrides it like any other plan content. The hard limits still hold: **at most 4 layers**, every layer from this one planned card, and **fewer than 300 files changed across the whole stack** (more than that means the card is too big: split it via `/plan-issues`, don't stack harder). The valid reasons for `Stack: none` are those limits, the don't-stack list (a single task, docs/config-only work, a hotfix, or a change that can't be split into layers that are each green), a plan below the stack signals (two reviewable concerns that stay under them is still one PR), and your override at plan review. **When the plan warrants a stack, check `gh stack --help` while writing it.** If the extension is missing, stop at plan review: say so plainly and give the user the commands to run themselves — `gh extension install github/gh-stack` (and, optionally, its agent skill: `npx skills add github/gh-stack`) — then wait. Never install CLI extensions or system tools on the user's machine yourself. Deliver one PR instead only if the user explicitly chooses it, and record `Stack: none - gh stack not installed (user chose one PR)`. Read `references/stacked-prs.md` for the policy, the plan format and the build/finalize steps.
 
 ## Step 4: Parallelization Check (Optional)
 
@@ -323,6 +323,8 @@ Only on user confirmation, **invoke `superpowers:using-git-worktrees`** to set u
 Both modes use TDD — the difference is who drives. Subagents in mode 5a follow `superpowers:test-driven-development` per task automatically (it's a required workflow skill for SDD). The orchestrator in mode 5b follows it directly. **Red-green-refactor mechanics are not duplicated here — see the TDD skill for the iron law, RED, Verify-RED, GREEN, Verify-GREEN, REFACTOR, and rationalization-prevention tables.**
 
 **Pick the mode yourself and proceed — do not gate on the user for 5a vs 5b.** 5a is the default; pick 5b only when a concrete property of *this* plan makes inline the better fit. Weigh the criteria both ways: independent, cleanly testable tasks or any fan-out/join favor 5a (isolated context and per-task spec + quality review); genuinely tightly coupled tasks that must be edited as one unit, delicate verbatim/relocation edits, or an explicit per-task human-in-the-loop request favor 5b. State the pick in chat with a one-line reason that **names why the other mode was rejected** (e.g. "5a: three independent tasks, nothing coupled enough to force inline" / "5b: one config relocation; verbatim fidelity would thrash under subagents") — that reason is the self-check that keeps the choice from sliding to habit. Ask only when the call is genuinely ambiguous. If `writing-plans` presents its own execution-handoff prompt, answer it with your recommendation instead of passing it to the user.
+
+**A one-PR plan that outgrows the signals mid-build stops; it is never split afterward.** If tasks get added or the diff grows past the Step 3 signals, stop and tell the user. With their go-ahead, re-plan the remaining tasks as layers above the work already committed (that branch becomes L1), record the new `## Stack` section in the plan (the same `gh stack --help` check as Step 3), and continue per 5c. Finishing on one branch and cutting it into a stack afterward leaves layers that aren't green on their own.
 
 ### 5a (default). Subagent-Driven Execution
 
@@ -485,7 +487,10 @@ For individual reviewer comments — particularly any that seem unclear, technic
 - **Presenting the integration menu in Step 11 (or asking "merge locally, PR, or keep?")** — this skill always opens a PR. Citing the norm and then asking anyway is the same failure.
 - Writing `Closes #N` when the branch only delivers a prerequisite or one slice of #N (use `Refs #N`).
 - Merging, or treating a merge-ready report as permission to merge, without the user's explicit one-off permission for that PR.
-- Offering a stack for work on the don't-stack list, past 4 layers or 300 files, or without checking `gh stack --help` first; installing `gh stack` (or any other CLI extension or system tool) on the user's machine yourself instead of showing the user the commands.
+- A plan reaching plan review without a stack decision (neither a `## Stack` section nor a `Stack: none - <reason>` line), or a plan the signals say to stack that records `Stack: none` without a valid reason.
+- Splitting a branch into a stack after implementation, instead of planning the layers up front (Step 3) or re-planning the remaining tasks as layers mid-build with the user's go-ahead (Step 5).
+- Falling back to one PR because `gh stack` is missing, without stopping at plan review and the user explicitly choosing one PR.
+- Planning a stack for work on the don't-stack list, past 4 layers or 300 files, or without checking `gh stack --help` first; installing `gh stack` (or any other CLI extension or system tool) on the user's machine yourself instead of showing the user the commands.
 - Merging `main` into a stack layer (use `gh stack sync` / `gh stack rebase`), or running `gh pr merge` on a stacked PR.
 - Moving past Step 8 with the user identifying gaps.
 
