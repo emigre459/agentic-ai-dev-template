@@ -153,3 +153,59 @@ def test_new_dod_card_for_existing_epic_is_blocked_by_every_open_sibling() -> No
 
 def test_existing_dod_to_epic_edge_is_not_wired_twice() -> None:
     assert "only if the edge is missing" in _phase("5")
+
+
+# --- re-homed cards leave the old epic's DoD card (#123) ----------------------
+
+_REHOME = "**Re-homed cards leave the old epic's DoD card.**"
+
+
+def _rehome_paragraph() -> str:
+    """Return Phase 5's re-homed-card paragraph, up to the DoD-edges paragraph."""
+    phase5 = _phase("5")
+    assert _REHOME in phase5, "Phase 5 step 3 needs the re-homed-card paragraph"
+    return phase5.split(_REHOME, 1)[1].split("**DoD edges.**", 1)[0]
+
+
+def _replace_parent_sentence() -> str:
+    """Return the Phase 5 sentence that holds ``replace_parent=true``."""
+    phase5 = _phase("5")
+    at = phase5.index("replace_parent=true")
+    start = phase5.rfind(". ", 0, at) + 2
+    return phase5[start : phase5.index(". ", at)]
+
+
+def test_rehomed_card_drops_the_old_dod_edge() -> None:
+    para = _rehome_paragraph()
+    assert "open DoD card" in para
+    assert (
+        "gh api -X DELETE repos/<owner>/<repo>/issues/<old-dod>"
+        "/dependencies/blocked_by/<card-db-id>"
+    ) in para
+    assert "unlinking, not deleting an issue" in para
+    assert ".parent_issue_url" in para
+
+
+def test_old_parent_is_read_before_the_move() -> None:
+    phase5 = _phase("5")
+    assert phase5.index(_REHOME) < phase5.index("replace_parent=true")
+
+
+def test_rehomed_card_moves_with_replace_parent() -> None:
+    assert "-F replace_parent=true" in _phase("5")
+
+
+def test_old_dod_readback_fails_hard() -> None:
+    assert "fail hard" in _rehome_paragraph().lower()
+
+
+def test_plan_issues_rehome_needs_no_other_skill() -> None:
+    """Skills install independently: the re-home steps name no other skill."""
+    assert "clean-up-kanban" not in _rehome_paragraph()
+    assert "clean-up-kanban" not in _replace_parent_sentence()
+
+
+def test_enforcement_map_names_the_dropped_edge() -> None:
+    text = _flat(SKILL.read_text(encoding="utf-8"))
+    row = text.split("| DoD card with every epic |", 1)[1].split(" | ", 2)[1]
+    assert "old epic's DoD card" in row
