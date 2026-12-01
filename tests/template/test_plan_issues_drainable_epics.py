@@ -127,3 +127,29 @@ def test_missing_label_comes_from_labels_json() -> None:
 
 def test_story_ends_with_the_dod_card() -> None:
     assert "last line names the DoD card" in _phase("5")
+
+
+# --- review fixes: §1a/§1b consistency ---------------------------------------
+
+
+def test_missing_dod_card_does_not_count_toward_the_cap() -> None:
+    phase3 = _phase("3")
+    assert "a missing DoD card doesn't count here" in phase3
+    assert "a DoD card Phase 5 would create" not in phase3
+
+
+def test_existing_epics_dod_card_is_found_in_phase_2() -> None:
+    phase2 = _phase("2")
+    assert '.name == "definition-of-done"' in phase2
+    assert "Phase 2 DoD lookup" in _phase("4")
+    phase5 = _phase("5")
+    assert "Phase 2 DoD lookup" in phase5
+    assert "step 4's lookup" not in phase5
+
+
+def test_new_dod_card_for_existing_epic_is_blocked_by_every_open_sibling() -> None:
+    assert "existing open sub-issues" in _phase("5")
+
+
+def test_existing_dod_to_epic_edge_is_not_wired_twice() -> None:
+    assert "only if the edge is missing" in _phase("5")

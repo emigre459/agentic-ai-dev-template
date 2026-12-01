@@ -385,7 +385,7 @@ merging without your one-off OK is a hard stop.
 `.agents/skill-config/<topic>.md`, named after its topic rather than any one skill,
 so no skill's config steers another. It ranks like a skill's own config. The only
 one today is `.agents/skill-config/kanban.md`, for board conventions that
-`clean-up-kanban`, `plan-issues` and `build-from-issue` share:
+`clean-up-kanban` and `plan-issues` share:
 
 ```markdown
 <!-- .agents/skill-config/kanban.md -->
