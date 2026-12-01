@@ -61,12 +61,16 @@ whose job is to verify the epic and close it.
 **Detection (Step 1).** The fetched issue's labels include `definition-of-done`.
 Then:
 
-- **Skipped:** Steps 1a–1e (no branch: nothing is committed), 2b, 3–6, 9, 11, 12.
-- **Run:** 1f (epic context + staleness; the epic is the whole subject), 1g (claim:
-  with no branch, the assignee is the only in-flight signal), and a short Step 2
-  read-back listing the End-state items to check.
-- **Not ready yet:** if any sibling is still open (a GH-native blocker of the DoD
-  card), stop, list them, and offer them as picks instead.
+- **Skipped:** Steps 1a–1e (no branch: nothing is committed), 2b, 3–6, 7, 8, 9, 11,
+  12 (the End-state check and the user's OK replace 7 and 8).
+- **Not ready yet** (checked first, before claiming): any open sibling, counted as
+  both the DoD card's open GH-native blockers and the epic's open sub-issues (a child
+  nested by hand may be unwired) → stop, list them, offer them as picks, and offer to
+  wire unwired ones.
+- **Run:** 1f items 1–2 only (epic context; closed blockers and a reached End-state
+  are a DoD card's success case, not staleness, so 1f's staleness gate is skipped),
+  1g (claim: with no branch, the assignee is the only in-flight signal), and a short
+  Step 2 read-back listing the End-state items to check.
 
 **Verify.** Re-read the epic body's `## End-state` (and any amendment blocks that
 change it) and the DoD card's own acceptance. For each End-state item, find
@@ -74,7 +78,9 @@ evidence on `origin/main` (`git fetch`, then `git show origin/main:<path>` / gre
 the merged PRs that closed the siblings). Present a table: item, ✅ shown on
 `main` / ❌ gap, evidence (`file:line`, PR, test). A sibling closed as not planned
 is checked against the items it was meant to deliver. An item only the user can
-prove live (a deploy, credentials) is handed to them with steps, as in Step 7b.
+prove live (a deploy, credentials) is handed to them with steps in chat only (no kit
+file, notebook or explain-diff: nothing is committed); a failed live check is a ❌
+gap row.
 
 **Everything ✅.** With the user's OK (a short `AskUserQuestion`): comment the
 audit table on the DoD card and close it, then close the epic with a comment
@@ -92,14 +98,16 @@ passed before.
 **At the cap.** Gap cards follow the cap like any child (`clean-up-kanban` §1a), so
 an epic at its cap can't take them. Two ways out, the user picks:
 
-- **One gap card:** a one-off cap override (+1, recorded in the epic body per §1a),
-  keeping the gap under this epic. No successor epic is offered: it would have a
-  single member, which `plan-issues`' would-be-epic rule refuses to create. (Branch
-  review: offering it would have led nowhere.)
+- **One gap card:** a one-off cap override (`<N>` = current count plus one, recorded
+  in the epic body per §1a), keeping the gap under this epic. No successor epic is
+  offered: `plan-issues` makes a one-card epic only on explicit insistence (the
+  would-be-epic escape hatch). At GitHub's ceiling of 51 the override can't help, so
+  the gap card is filed with `Would-be epic: <title>`, the moved item is recorded in
+  an amendment, and the epic closes with the user's OK. (Branch review refinements.)
 - **Two or more:** recommend a successor epic (below); the override stays on offer.
 
-**Successor epic.** When the epic is at its cap, or the user decides the remaining
-End-state belongs to a later push: the gap cards go under a successor epic created
+**Successor epic.** For two or more gap cards, when the epic is at its cap or the
+user decides the remaining End-state belongs to a later push: the gap cards go under a successor epic created
 through `/plan-issues` (its `## Foundation` names this epic; it gets its own DoD
 card). Then:
 
@@ -121,15 +129,18 @@ gap cards:
 1. **Cap check.** The cap is the newest `Child cap override — …` line in the epic
    body; else `max-epic-children` from `.agents/skill-config/kanban.md`; else 20
    (`clean-up-kanban` §1a). The count is `sub_issues_summary.total` plus the cards
-   being nested. Over the cap: offer a successor epic, or record the user's one-off
-   override in the epic body before nesting.
-2. **Find the DoD card**: the epic's open sub-issue labeled `definition-of-done`
-   (the `plan-issues` Phase 2 lookup).
-3. **Wire** each new or re-homed card to block it (`plan-issues` Phase 5 "DoD
-   edges", readback).
-4. **No open DoD card:** offer to create one with the user's OK; it is blocked by
-   every open sibling, and DoD → epic is wired only if that edge is missing (never
-   posted twice).
+   being nested. Over the cap with two or more cards: offer a successor epic or the
+   user's one-off override; with one card, only the override (and the would-be-epic
+   escape hatch at 51). Record an override in the epic body before nesting.
+2. **Nest**: a re-homed card is un-nested from its old epic first (`clean-up-kanban`
+   §3), then nested under this one, with readback.
+3. **Find the DoD card**: the epic's open sub-issue labeled `definition-of-done`
+   (the `plan-issues` Phase 2 lookup). None open: offer to create one with the
+   user's OK; it is blocked by every open sibling, and DoD → epic is wired only if
+   that edge is missing (never posted twice).
+4. **Wire** each new or re-homed card to block it (`plan-issues` Phase 5 "DoD
+   edges", readback). A re-homed card first drops its edge to the old epic's DoD
+   card.
 
 ## Decided by the user
 

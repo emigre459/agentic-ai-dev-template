@@ -140,7 +140,7 @@ def test_rerun_checks_whole_end_state() -> None:
 
 def test_at_cap_one_vs_many() -> None:
     at_cap = _ref("At the cap")
-    for needle in ("+1", "would-be-epic", "two or more", "successor epic", "51"):
+    for needle in ("would-be-epic", "two or more", "successor epic", "51"):
         assert needle in at_cap, needle
 
 
@@ -240,3 +240,23 @@ def test_readme_shared_topic_note_lists_build_from_issue() -> None:
     text = _README.read_text(encoding="utf-8")
     note = text.split("**Shared topic files.**", 1)[1].split("\n## ", 1)[0]
     assert "`build-from-issue`" in note
+
+
+def test_filing_rule_offers_successor_only_for_two_or_more() -> None:
+    rule = _ref("Filing cards under an epic")
+    assert "two or more cards" in rule
+    assert "one card" in rule
+
+
+def test_filing_rule_nests_and_unnests() -> None:
+    rule = _ref("Filing cards under an epic")
+    assert "un-nest" in rule
+    assert "/sub_issues -F sub_issue_id=" in rule
+
+
+def test_at_cap_override_and_ceiling() -> None:
+    at_cap = _ref("At the cap")
+    assert "current count plus one" in at_cap, "an over-cap epic needs count + 1"
+    assert "`Would-be epic: <title>`" in at_cap, "the escape hatch at 51 children"
+    assert "explicit insistence" in at_cap
+    assert "refuses" not in at_cap, "plan-issues allows a 1-member epic on insistence"

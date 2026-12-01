@@ -76,12 +76,17 @@ later merge can break an item that passed before.
 Gap cards follow the epic child cap like any child (`clean-up-kanban` §1a), so an
 epic at its cap can't take them. Give the user both ways out, with a recommendation:
 
-- **One gap card:** a one-off override of +1, recorded in the epic body as
-  `Child cap override — YYYY-MM-DD: <N> (<reason>)`, keeping the gap under this epic.
-  A successor epic isn't offered: it would have a single card, which `plan-issues`'
-  would-be-epic rule refuses to create. The override works only below GitHub's
-  ceiling of 51 children (§1a); an epic already at 51 can't take the gap card, so stop
-  and tell the user.
+- **One gap card:** a one-off override recorded in the epic body as
+  `Child cap override — YYYY-MM-DD: <N> (<reason>)`, where `<N>` is the epic's
+  current count plus one (not the cap plus one: a lowered cap can leave an epic over
+  it already), keeping the gap under this epic. A successor epic isn't offered: it
+  would hold a single card, and `plan-issues` creates a one-card epic only on the
+  user's explicit insistence (its would-be-epic escape hatch). The override works
+  only below GitHub's ceiling of 51 children (§1a). At 51, use the escape hatch:
+  file the gap card unparented with `Would-be epic: <title>` in its body (the
+  `clean-up-kanban` §4 sweep nests it once a second card joins), record the moved
+  End-state item in a dated amendment block on this epic, and, with the user's OK,
+  close the DoD card and then the epic, each comment naming the gap card.
 - **two or more gap cards:** recommend a successor epic (next section); the override
   stays on offer.
 
@@ -89,8 +94,8 @@ epic at its cap can't take them. Give the user both ways out, with a recommendat
 
 Used for two or more gap cards, when the epic is at its cap (above) or the user
 decides the remaining End-state belongs to a later push. With one gap card the gap
-stays under this epic (with the override above when at the cap): a one-card successor
-epic is refused by the would-be-epic rule.
+stays under this epic (with the override above when at the cap), since a one-card
+successor epic is only a would-be epic (above).
 
 1. Create the successor epic and its gap cards through `/plan-issues`: its
    `## Foundation` names this epic, and it gets its own DoD card.
@@ -117,16 +122,22 @@ item 3's follow-on cards and re-homes, and the gap cards above.
    `.agents/skill-config/kanban.md`; without that, default 20 (`clean-up-kanban`
    §1a, which also sets GitHub's ceiling of 51). The count is
    `gh api repos/<owner>/<repo>/issues/<epic> --jq .sub_issues_summary.total` plus
-   the cards being nested. Over the cap, offer a successor epic, or record the user's
-   one-off override in the epic body before nesting.
-2. **Find the DoD card:** the epic's open sub-issue labeled `definition-of-done` (the
-   `plan-issues` Phase 2 DoD lookup prints its number and database ID).
-3. **Wire** each new or re-homed card to block it, as `plan-issues` Phase 5 "DoD
+   the cards being nested. Over the cap with two or more cards, offer a successor
+   epic or the user's one-off override; with one card, only the override (as in
+   "At the cap", including the escape hatch at 51). Record an override in the epic
+   body before nesting.
+2. **Nest.** A re-homed card first leaves its old epic: read its actual parent and
+   un-nest it (`clean-up-kanban` §3 Re-parents). Then nest it under this epic,
+   `gh api -X POST repos/<owner>/<repo>/issues/<epic>/sub_issues -F sub_issue_id=<card-db-id>`,
+   and read the epic's `sub_issues` back.
+3. **Find the DoD card:** the epic's open sub-issue labeled `definition-of-done` (the
+   `plan-issues` Phase 2 DoD lookup prints its number and database ID). **No open DoD
+   card:** offer to create one (`clean-up-kanban` §1b) and create it only with the
+   user's OK. It is blocked by every open sibling, and the DoD → epic edge is wired
+   only if that edge is missing (GitHub refuses a duplicate).
+4. **Wire** each new or re-homed card to block it, as `plan-issues` Phase 5 "DoD
    edges" does (dependent = the DoD card, blocker = the card's database ID), and read
    each edge back. A re-homed card first drops its edge to the old epic's DoD card,
    or that card stays blocked by work that is no longer its epic's:
    `gh api -X DELETE repos/<owner>/<repo>/issues/<old-dod>/dependencies/blocked_by/<card-db-id>`
    (unlinking, not deleting an issue).
-4. **No open DoD card:** offer to create one (`clean-up-kanban` §1b) and create it
-   only with the user's OK. It is blocked by every open sibling, and the DoD → epic
-   edge is wired only if that edge is missing (GitHub refuses a duplicate).
