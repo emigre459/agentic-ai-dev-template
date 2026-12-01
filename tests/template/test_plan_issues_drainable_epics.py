@@ -77,3 +77,55 @@ def test_override_is_recorded_and_newest_wins() -> None:
     phase5 = _phase("5")
     assert "`Child cap override — YYYY-MM-DD: <N> (<reason>)`" in phase5
     assert "this session" in phase5
+
+
+# --- the definition-of-done card ---------------------------------------------
+
+
+def test_new_epic_draft_carries_its_dod_card() -> None:
+    phase4 = _phase("4")
+    assert "`[Epic DoD] <epic title>`" in phase4
+    assert "`definition-of-done`" in phase4
+    assert "`## End-state`" in phase4
+    assert "one approval covers both" in phase4
+
+
+def test_dod_card_is_created_with_each_new_epic() -> None:
+    phase5 = _phase("5")
+    assert "create its DoD card" in phase5
+    assert "--label definition-of-done" in phase5
+
+
+def test_dod_card_wiring_both_ways_with_readback() -> None:
+    phase5 = _phase("5")
+    assert "the DoD card blocks the epic" in phase5
+    assert "blocks the DoD card" in phase5
+    assert "read back" in phase5
+
+
+def test_rehomed_cards_block_the_dod_card() -> None:
+    assert "new and re-homed" in _phase("5")
+
+
+def test_existing_epic_without_dod_card() -> None:
+    phase4 = _phase("4")
+    assert "has no open DoD card" in phase4
+    assert "user's OK" in phase4
+    assert "only DoD card is closed" in phase4
+    assert "open sub-issue labeled `definition-of-done`" in _phase("5")
+
+
+def test_dod_card_not_counted_for_would_be_epic() -> None:
+    phase5 = _phase("5")
+    assert "The DoD card doesn't count" in phase5
+    assert "A would-be epic gets no DoD card" in phase5
+
+
+def test_missing_label_comes_from_labels_json() -> None:
+    phase5 = _phase("5")
+    assert "`.github/repo-settings/labels.json`" in phase5
+    assert "gh label create definition-of-done" in phase5
+
+
+def test_story_ends_with_the_dod_card() -> None:
+    assert "last line names the DoD card" in _phase("5")

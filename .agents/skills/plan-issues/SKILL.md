@@ -71,6 +71,7 @@ The skill enforces these rules. They are NOT memory references — they are the 
 * **No orphan issues.** Every issue created has a parent epic, OR a one-sentence justification recorded in the issue body explaining why it stands alone. The first Phase 3 question is "parent epic?" with detected candidates + "propose new" + "none (justify)". **Would-be-epic escape hatch:** when the only honest parent would be a 1-card epic (the main historical cause of orphans), do NOT create the epic — record `Would-be epic: <title>` in the card body instead; the clean-up-kanban orphan sweep promotes it to a real epic once a second member appears.
 * **The epic template + hygiene rules live in `clean-up-kanban`.** Read `../clean-up-kanban/SKILL.md` early (it's small): §1 is the epic-body template this skill's Phase 5 MUST follow (cross-child story + **product outcome + lifecycle stage (0 POC / 1 Hardening / 2 Later) + temporally-drainable execution order**, plus the Project `Stage` field), §5 is the duplicate-hunt behind Phase 3 step 0, and §2's staleness rules drive the Phase 3 scan.
 * **The epic body IS the cross-child map (not a bare child list).** An epic narrates how its children fit together: a vision line, the tracks/ladder they form, the merged **foundation** they build on, each child's one-line role + blockers, and the **end-state** they converge on. This is the map `/build-from-issue` reads to understand how a single card fits the larger project, so it must stay current. **Whenever you create an epic, OR nest/re-home cards under an existing one, (re)write that narrative and reconcile it against merged reality.** When nesting under an existing epic, first verify its body actually tells the children's story; if not, decide: **(a) amend the epic** (the usual case — it is just out of date), or **(b)** if the children don't genuinely cohere under it, treat it as the **wrong home** — raise it via `AskUserQuestion` (different epic, new epic, or standalone-with-justification) rather than forcing an incoherent parent. See Phase 5.
+* **Drainable epics: the child cap and the DoD card** (clean-up-kanban §1a, §1b). Never nest past an epic's child cap (`max-epic-children` in the shared `.agents/skill-config/kanban.md`, default 20, or the epic's newest recorded override): offer a successor epic, or record the user's one-off override in the epic body. Every epic gets a definition-of-done card when it is created; every child nested this session blocks it, and it blocks the epic. See Phases 3–5.
 * **One card = one independently mergeable PR.** Size every card so it ships as exactly one PR; never let one PR's work span two cards or one card's scope require two PRs. (A `gh stack` stack that `build-from-issue` plans for one card counts as one PR: its layers come from that card and land together from the top PR.) If the whole project is only one PR's worth of work, do not decompose it — a single card is the right answer.
 * **Issue card brevity.** Cards are bullet-based: Title + Why (1 bullet) + Acceptance (≤5 bullets, present-tense like "X is implemented and tested") + optional Out-of-scope (1 bullet) + optional Dependencies (1 bullet). No long-form narrative. Review-friendly and build-ready.
 * **GH-native blocked-by enforcement.** Every blocked-by relationship is wired via the REST dependencies endpoint, not just stated in the issue body. Stating it in body text without wiring it makes it invisible to GitHub's dependency-graph UI. Verify by readback after each wire call.
@@ -243,6 +244,8 @@ Approve / Edit / Drop?
 
 If "Edit," ask which field to revise and re-render. Repeat until approved or dropped.
 
+**The definition-of-done (DoD) card** (clean-up-kanban §1b). A new epic's draft is shown together with its DoD card's draft, and one approval covers both: title `[Epic DoD] <epic title>` (the epic title without its `[EPIC]` prefix), label `definition-of-done`, and acceptance drawn from the epic's `## End-state` (each item shown working on `main` or a gap card filed under the epic, then the epic closed with a comment linking the merged PRs). When a card will nest under an existing epic that has no open DoD card (an epic whose only DoD card is closed has none), add a DoD card draft for that epic to Loop A and create it only with the user's OK.
+
 **Loop B — closure approvals.** For each closure candidate from Phase 3's staleness scan, use `AskUserQuestion` with a Yes/No interface:
 
 ```
@@ -259,7 +262,7 @@ If Yes, optionally prompt for one-line additional context the user wants in the 
 
 Order of operations matters — do the structural pieces first, then wire dependencies, then close.
 
-1. **Create the new epic (if any) — with the would-be-epic guard.** If the user proposed a new epic in Phase 3, first count how many cards will ACTUALLY nest under it this session: cards being created in step 2 **plus** existing issues approved for re-homing under it in this plan — cards that never nest here do NOT count. **If the count is exactly one, do NOT create the epic** — apply the would-be-epic escape hatch: skip epic creation, and in step 2 include `Would-be epic: <title>` in that card's body at creation time (it stays unparented; step 4 skips it); the clean-up-kanban orphan sweep mints the epic when a second member appears. (Create a 1-member epic only on the user's explicit insistence.) **If the count is zero**, do NOT create the epic either — nothing would nest under it. Say WHY to the user: members were dropped or re-homed to existing epics during approval, so the epic proposal is moot this session (note it as a `Would-be epic:` on any surviving card that still wants it). For epics with ≥2 actually-nesting members, create the epic first. A new epic MUST get the `EPIC` label (the canonical discovery signal) AND an `[EPIC] ` title prefix — both, every time. **Normalize the prefix:** prepend `[EPIC] ` only if the approved title doesn't already start with it (case-insensitive), so an already-prefixed title isn't doubled into `[EPIC] [EPIC] …`:
+1. **Create the new epic (if any) — with the would-be-epic guard.** If the user proposed a new epic in Phase 3, first count how many cards will ACTUALLY nest under it this session: cards being created in step 2 **plus** existing issues approved for re-homing under it in this plan — cards that never nest here do NOT count. **If the count is exactly one, do NOT create the epic** — apply the would-be-epic escape hatch: skip epic creation, and in step 2 include `Would-be epic: <title>` in that card's body at creation time (it stays unparented; step 4 skips it); the clean-up-kanban orphan sweep mints the epic when a second member appears. (Create a 1-member epic only on the user's explicit insistence.) **If the count is zero**, do NOT create the epic either — nothing would nest under it. Say WHY to the user: members were dropped or re-homed to existing epics during approval, so the epic proposal is moot this session (note it as a `Would-be epic:` on any surviving card that still wants it). The DoD card doesn't count toward these member counts. A would-be epic gets no DoD card. For epics with ≥2 actually-nesting members, create the epic first. A new epic MUST get the `EPIC` label (the canonical discovery signal) AND an `[EPIC] ` title prefix — both, every time. **Normalize the prefix:** prepend `[EPIC] ` only if the approved title doesn't already start with it (case-insensitive), so an already-prefixed title isn't doubled into `[EPIC] [EPIC] …`:
    ```bash
    gh issue create --repo <owner>/<repo> --title "[EPIC] <epic title>" \
      --body "<epic body>" --label EPIC [--label <other>]…
@@ -269,6 +272,13 @@ Order of operations matters — do the structural pieces first, then wire depend
    gh api repos/<owner>/<repo>/issues/<number> --jq '.id'
    ```
    **Write the `<epic body>` per the clean-up-kanban §1 template** — the epic body IS the cross-child map `/build-from-issue` reads for meta-context: `## Product outcome` (customer value + **lifecycle stage: 0 — POC / 1 — Hardening / 2 — Later** + a note that it is temporally drainable — no evergreen epics, see clean-up-kanban §1a), `## Foundation` (merged decisions children must not reopen), `## The story` (each child's one-line role + blockers + sequential/parallel execution order), `## End-state` (what "drained" observably looks like). If the Project board has a `Stage` single-select field, set it on the epic item after attaching. This is what `/build-from-issue` reads for meta-context, so it must read as a self-contained story.
+
+   **Then create its DoD card** (approved with the epic in Loop A). If the repo lacks the `definition-of-done` label, create it first with the color and description listed in `.github/repo-settings/labels.json` (`gh label create definition-of-done --color <color> --description "<description>"`); that is part of the approved epic, not a new-label question. Then:
+   ```bash
+   gh issue create --repo <owner>/<repo> --title "[Epic DoD] <epic title>" \
+     --body "<acceptance from the epic's End-state>" --label definition-of-done
+   ```
+   Capture its number and database ID. Edit the epic body so the story's last line names the DoD card (`#<n>`, the card that verifies the End-state and closes the epic). A DoD card the user approved for an existing epic (Loop A) is created the same way. Step 3 wires it and step 4 nests it.
 
 2. **Create child cards.** For each approved card in Loop A (for a card under ANY step-1 would-be-epic decision — the one-member hatch OR the zero-count moot path — append `Would-be epic: <title>` to its body BEFORE this create call; for an EXISTING surviving issue on the zero-count path, append the marker via `gh issue edit` now — the marker always lands on the board, never as an afterthought):
    ```bash
@@ -289,6 +299,8 @@ Order of operations matters — do the structural pieces first, then wire depend
    ```
    Confirm the expected ID is present. **Fail hard** if not. To drop an edge: `gh api -X DELETE repos/<owner>/<repo>/issues/<dependent-number>/dependencies/blocked_by/<blocker-db-id>` — delete the old edge BEFORE wiring its reverse, or GitHub rejects the cycle.
 
+   **DoD edges.** For every epic that got cards this session: the DoD card blocks the epic (dependent = the epic, blocker = the DoD card's ID), and every child nested under it this session, new and re-homed, blocks the DoD card (dependent = the DoD card, blocker = the child's ID). Each edge is read back like any other. Under an existing epic, the DoD card is its open sub-issue labeled `definition-of-done` (step 4's lookup), or the one created with the user's OK. GitHub takes at most 50 blockers per issue (clean-up-kanban §1a); a refused edge fails hard like any other.
+
 4. **Nest under epic — SKIP for would-be-epic cards.** A card whose approved parent decision was the would-be-epic escape hatch (its body carries `Would-be epic: <title>`) is **intentionally left unparented** — do not nest it anywhere; the clean-up-kanban orphan sweep promotes the would-be epic to a real one once a second member appears, and nests the card then. For every other card, feature-probe the sub-issues API on the first call. `sub_issue_id` is also a JSON integer — use `-F`:
    ```bash
    gh api -X POST repos/<owner>/<repo>/issues/<epic-number>/sub_issues \
@@ -297,6 +309,12 @@ Order of operations matters — do the structural pieces first, then wire depend
    **Record a cap override before nesting past the cap.** If the user let an epic past its cap this session (Phase 3), first append the dated line `Child cap override — YYYY-MM-DD: <N> (<reason>)` to the epic body (fetch the current body, append, `gh issue edit <epic-number> --body-file -`) and read it back; then nest.
 
    If the endpoint returns 404 on the first call, silently fall back for the rest of the session: append a task-list checkbox to the epic body referencing each child issue's number, via `gh issue edit <epic-number> --body-file -`. Decide once per session.
+
+   Nest a newly created DoD card under its epic the same way. To find an existing epic's DoD card for step 3, list its open sub-issue labeled `definition-of-done`:
+   ```bash
+   gh api repos/<owner>/<repo>/issues/<epic-number>/sub_issues --paginate \
+     --jq '.[] | select(.state == "open" and any(.labels[]; .name == "definition-of-done")) | .number'
+   ```
 
    **Refresh the epic's cross-child narrative.** After nesting new children under an *existing* epic, `gh issue view <epic-number>` and confirm its body still tells the whole children's story with the new card(s) given a place in it (the "epic body IS the cross-child map" rule). If the narrative is missing or stale, **amend the epic body** (`gh issue edit <epic-number> --body-file -`) to fold the new child into the tracks/ladder + end-state. (Parent-epic fit is chosen upstream in Phase 3's no-orphan question, so this step normally just refreshes the story.) In the rare case you only realize *here* that a child doesn't cohere under this epic, the sub-issue link already exists — so **un-nest it first** (`gh api -X DELETE repos/<owner>/<repo>/issues/<epic-number>/sub_issue -F sub_issue_id=<child-db-id>`, or remove its checkbox in the fallback body-list) and then raise the **wrong-home** decision with the user via `AskUserQuestion` before continuing.
 
@@ -393,6 +411,7 @@ Write long bodies to a scratch file and pass `-F body=@file`. Append amendment b
 | Epic body IS the cross-child map | 5 | On epic creation (step 1) the body is written as vision + foundation + tracks/ladder + per-child role/blockers + end-state, not a bare checklist. On nesting under an existing epic (step 4), its narrative is re-read + refreshed so each new child has a place; an incoherent parent triggers the amend-vs-wrong-home `AskUserQuestion`. |
 | One card = one mergeable PR | 3 + 4 | Phase 3 scope-shape question and each Loop A draft's Why bullet name the single PR that delivers the card; a one-PR project is not decomposed. |
 | Epic child cap | 2 + 3 + 5 | Phase 2 fetches each epic's `sub_issues_summary.total`; Phase 3 offers a successor epic when this session's nestings would take a candidate over its cap (`max-epic-children` in `.agents/skill-config/kanban.md`, or the epic's newest recorded override); a user override is written into the epic body before Phase 5 nests past the cap. |
+| DoD card with every epic | 4 + 5 | Loop A shows a new epic's DoD card draft with the epic (one approval) and adds one for an existing epic that has none (user's OK); Phase 5 creates it, wires DoD → epic and every new or re-homed child → DoD, and reads back each edge. It never counts toward the would-be-epic threshold. |
 | No orphan issues | 3 | First dialogue question is "parent epic?" with detected candidates + "propose new" + "none (justify)". "None" requires a one-sentence justification written into the issue body. |
 | GH-native blocking | 5 | Every blocked-by edge is wired via the REST dependencies endpoint, not just stated in the body text. Verified by readback after each call. |
 | GH dependencies use database ID | 5 | Each issue's DB ID is captured at creation (`gh api … --jq '.id'`). The dependencies API call never uses issue numbers. |
@@ -430,7 +449,7 @@ Failed steps:
   …
 ```
 
-Count definitions: N is every card created this session. P (the nesting denominator) is the cards that should nest — N minus the cards intentionally left unparented (would-be-epic) — and J counts every one of those successfully nested, including via the task-list-checkbox fallback; would-be-epic cards still count in N (and in L of N). When the board auto-adds, report "attach: auto-added" instead of L of N.
+Count definitions: N is every card created this session, DoD cards included; K includes the DoD edges. P (the nesting denominator) is the cards that should nest — N minus the cards intentionally left unparented (would-be-epic) — and J counts every one of those successfully nested, including via the task-list-checkbox fallback; would-be-epic cards still count in N (and in L of N). When the board auto-adds, report "attach: auto-added" instead of L of N.
 
 Worktree stays alive; user fixes manually or re-invokes the skill on a smaller scope.
 
@@ -466,6 +485,8 @@ Explicit non-goals — surface these to the user if a request brushes against th
 | `gh` command fails | Fail hard; surface stderr. Don't silently retry or continue. |
 | GraphQL refused (`gh` 403) | Use the REST-only fallback substitutions; a board attach that cannot run is named for the user, not a failed step. |
 | Candidate epic at its child cap | Offer a successor epic; a user override this session is recorded in the epic body (Phase 5 step 4). |
+| New epic | Create its DoD card with it; DoD blocks the epic, every child blocks the DoD card (Phase 5). |
+| Existing epic with no open DoD card | Offer one in Loop A; create and wire it on the user's OK. |
 | Sub-issues API 404 | Fall back to task-list checkboxes in the epic body. |
 | User invokes mid-session (not at start) | Skill is idempotent — handles smart-force the same way. |
 | End of session | Worktree stays alive. User runs `/finishing-a-development-branch` or `/clean_gone` later. |
@@ -484,6 +505,8 @@ Explicit non-goals — surface these to the user if a request brushes against th
 * Move a card to In Progress or any later Status — `/build-from-issue` owns that.
 * Split one PR's work across two cards, or decompose a project that is only one PR's worth.
 * Design a net-new card before the Phase 3 step 0 overlap confirmation.
+* Nest a card past an epic's child cap without the user's override recorded in the epic body.
+* Create an epic without its DoD card, or nest a card without wiring it to block its epic's DoD card.
 * Write a spec doc or design doc to disk — that belongs inside `/build-from-issue`.
 
 **Always:**
