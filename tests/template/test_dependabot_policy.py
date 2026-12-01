@@ -8,8 +8,17 @@ uv rules are limited to direct dependencies: a major of an indirect dependency
 is its parent package's call, and arrives with a deliberate `uv lock --upgrade`.
 dependabot-core skips the dependency-type filter for security updates, so a
 vulnerable indirect dependency still gets a security PR.
+
+Dependabot never picks the release bump. dependabot-core's PR labeler
+(``pull_request_creator/labeler.rb``, ``label_update_type?``) adds a ``major`` /
+``minor`` / ``patch`` label for the dependency's own semver jump whenever the
+repo has all three labels, whatever ``labels:`` the config sets, and
+release-drafter reads those same labels. A dependency's major is not a major for
+this repo's users. The labeler skips this when a ``skip-release`` label exists,
+so the set-up label list carries one (#126).
 """
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +26,9 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEPENDABOT = REPO_ROOT / ".github" / "dependabot.yml"
+LABELS = REPO_ROOT / ".github" / "repo-settings" / "labels.json"
+# The release bump labels release-drafter reads (.github/release-drafter.yml).
+BUMP_LABELS = {"major", "minor", "patch"}
 
 MAJOR_RULE: dict[str, Any] = {
     "dependency-name": "*",
@@ -93,3 +105,24 @@ def test_stack_markers_intact() -> None:
     for stack in ("python", "react", "template"):
         assert f"# >>> STACK:{stack}" in text
         assert f"# <<< STACK:{stack}" in text
+
+
+def load_labels(path: Path) -> list[dict[str, str]]:
+    """Return the labels repo set-up creates (a labels.json list)."""
+    labels: list[dict[str, str]] = json.loads(path.read_text(encoding="utf-8"))
+    return labels
+
+
+def test_bump_labels_come_with_skip_release() -> None:
+    # Dependabot compares label names lowercased, so a `Major` counts too.
+    names = {label["name"].casefold() for label in load_labels(LABELS)}
+    assert BUMP_LABELS <= names, "the release bump labels moved; revisit this rule"
+    assert "skip-release" in names, "Dependabot would label its PRs with a bump"
+
+
+def test_skip_release_says_it_is_never_put_on_a_pr() -> None:
+    (label,) = [lb for lb in load_labels(LABELS) if lb["name"] == "skip-release"]
+    description = label["description"]
+    assert len(description) <= 100, "GitHub caps label descriptions at 100"
+    assert "never" in description.lower()
+    assert "Dependabot" in description

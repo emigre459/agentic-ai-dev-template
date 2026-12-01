@@ -43,6 +43,7 @@ def test_load_desired_reads_all_files() -> None:
         "patch",
         "minor",
         "major",
+        "skip-release",
         "EPIC",
         "definition-of-done",
     ]
@@ -775,6 +776,7 @@ def test_apply_renames_a_case_variant_via_the_live_name() -> None:
         ("PATCH", "repos/acme/repo/labels/Patch", "patch"),
         ("PATCH", "repos/acme/repo/labels/Minor", "minor"),
         ("PATCH", "repos/acme/repo/labels/Major", "major"),
+        ("PATCH", "repos/acme/repo/labels/Skip-release", "skip-release"),
         ("PATCH", "repos/acme/repo/labels/Epic", "EPIC"),
         ("PATCH", "repos/acme/repo/labels/Definition-of-done", "definition-of-done"),
     ]
@@ -814,6 +816,7 @@ def test_bootstrap_phase_includes_labels() -> None:
         "patch",
         "minor",
         "major",
+        "skip-release",
         "EPIC",
         "definition-of-done",
     ]
@@ -826,6 +829,7 @@ def test_final_phase_includes_labels() -> None:
         "patch",
         "minor",
         "major",
+        "skip-release",
         "EPIC",
         "definition-of-done",
     ]
@@ -847,6 +851,7 @@ def test_apply_updates_a_changed_label_via_gh() -> None:
         ("PATCH", "repos/acme/repo/labels/patch"),
         ("PATCH", "repos/acme/repo/labels/minor"),
         ("PATCH", "repos/acme/repo/labels/major"),
+        ("PATCH", "repos/acme/repo/labels/skip-release"),
         ("PATCH", "repos/acme/repo/labels/EPIC"),
         ("PATCH", "repos/acme/repo/labels/definition-of-done"),
     }
