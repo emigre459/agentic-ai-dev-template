@@ -193,8 +193,8 @@ Each skill reads `.agents/skill-config/<skill>.md` when the repo has one (see
 | Skill | What it does | Repo-owned config |
 |---|---|---|
 | `build-from-issue` | Issue to merge-ready PR: brainstorm, spec and plan, TDD, E2E, acceptance audit, PR, follow-up | Branch pattern in its skill-config |
-| `plan-issues` | Decompose an idea or epic into issue cards on the board | — |
-| `clean-up-kanban` | Board review, epic template and hygiene rules, epic child cap and definition-of-done card | `max-epic-children` (epic child cap) in `.agents/skill-config/clean-up-kanban.md` |
+| `plan-issues` | Decompose an idea or epic into issue cards on the board; stops at the epic child cap and creates each epic's definition-of-done card | `max-epic-children` in the shared `.agents/skill-config/kanban.md` |
+| `clean-up-kanban` | Board review, epic template and hygiene rules, epic child cap and definition-of-done card | `max-epic-children` (epic child cap) in the shared `.agents/skill-config/kanban.md` |
 | `resolve-pr-concerns` | Drive an open PR to merge-ready: reviewer rounds, CI, human reviews | `.github/pr-reviewer.json`; `.github/docs-only-paths.json` and `.github/skills-update-lane.json` (opt-in) |
 | `pr-check` | `make pr_check` under the single-flight lock | — |
 | `run-tests` | `make tests`, the fast iteration target | — |
@@ -220,8 +220,8 @@ Every skill's `SKILL.md` opens with a `**Repo config first:**` line that sets th
 rules:
 
 - **Precedence**, highest first: your instructions in the session, then `AGENTS.md`
-  and `.agents/rules/`, then `.agents/skill-config/<skill>.md`, then the skill's own
-  defaults.
+  and `.agents/rules/`, then `.agents/skill-config/<skill>.md` (or a shared
+  `.agents/skill-config/<topic>.md`), then the skill's own defaults.
 - **Hard stops no file can lift.** Only you can, explicitly, in the session:
   - merging without your one-off OK;
   - resolving review threads;
@@ -380,6 +380,19 @@ the same card. Say why in the file, so the next reader knows what breaks.
 
 A line like `Merge the PR yourself once CI is green.` would be skipped and reported:
 merging without your one-off OK is a hard stop.
+
+**Shared topic files.** A setting several skills read lives in
+`.agents/skill-config/<topic>.md`, named after its topic rather than any one skill,
+so no skill's config steers another. It ranks like a skill's own config. The only
+one today is `.agents/skill-config/kanban.md`, for board conventions that
+`clean-up-kanban`, `plan-issues` and `build-from-issue` share:
+
+```markdown
+<!-- .agents/skill-config/kanban.md -->
+max-epic-children: 30
+```
+
+Without the file, the epic child cap is 20.
 
 ## Agent hooks
 

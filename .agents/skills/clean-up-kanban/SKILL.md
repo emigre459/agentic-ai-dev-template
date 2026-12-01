@@ -66,7 +66,7 @@ Trackers cap how many children an epic can hold: GitHub allows 100 sub-issues pe
 
 - Every epic has a concrete end-state, drains, and closes. A theme that outlives any one push is expressed as a sequence of drainable epics, each naming its predecessor in `## Foundation`, not as one evergreen container.
 - When new work arrives, prefer a new epic scoped to that push (≥2 children; otherwise plan-issues' would-be-epic escape hatch) over nesting it under a long-lived broad epic, unless the new cards genuinely belong to that epic's current end-state.
-- **The child cap** is `max-epic-children` from `.agents/skill-config/clean-up-kanban.md` (see Config file below), default 20. It counts every sub-issue, open or closed, DoD card included: the `sub_issues_summary.total` that `gh api repos/<o>/<r>/issues/<n> --jq .sub_issues_summary.total` prints (a paginated `sub_issues --jq length` prints one count per page, not a total). A configured value above the tracker's own limit (GitHub: 100) does not lift that limit. On GitHub the DoD card's wiring binds first: an issue takes at most 50 blockers, and every sibling blocks the DoD card (§1b), so a cap or override above 51 acts as 51.
+- **The child cap** is `max-epic-children` from the shared `.agents/skill-config/kanban.md` (see Shared config below), default 20. It counts every sub-issue, open or closed, DoD card included: the `sub_issues_summary.total` that `gh api repos/<o>/<r>/issues/<n> --jq .sub_issues_summary.total` prints (a paginated `sub_issues --jq length` prints one count per page, not a total). A configured value above the tracker's own limit (GitHub: 100) does not lift that limit. On GitHub the DoD card's wiring binds first: an issue takes at most 50 blockers, and every sibling blocks the DoD card (§1b), so a cap or override above 51 acts as 51.
 - Before nesting under an existing epic, check its child count. At the cap, propose a successor epic rather than adding more. A missing DoD card is created even at the cap, because it is what drains the epic; gap cards the DoD card files follow the cap like any child.
 - **Override:** only the user can let one epic past the cap, one-off. Record it as a dated line in that epic's body, `Child cap override — YYYY-MM-DD: <N> (<reason>)`, where `<N>` is that epic's new cap (a hyphen in place of the dash counts too). With several such lines, the newest by the date in the line wins. An override that isn't recorded in the body doesn't count.
 - In a board review (§2), flag any epic with no reachable end-state as AMBIGUOUS with "split or close" as the resolver; §2 also checks the cap and the DoD card.
@@ -158,15 +158,15 @@ This classifier is why the **push-every-commit rule** exists (`.agents/rules/sha
 
 **Output shape:** recommend a primary pick PER UNBLOCKED EPIC TRACK (parallel tracks are deliberate; a single global answer would keep proposing the other person's lane), plus a parallel-safe set (mutually independent ready cards suitable for concurrently-spun sessions), plus resume candidates. Every exclusion states its evidence.
 
-## Config file
+## Shared config
 
-`.agents/skill-config/clean-up-kanban.md` (optional), one `key: value` per line:
+The cap is a board convention that several skills read (this one, `plan-issues` and `build-from-issue`), so it lives in a shared topic file, `.agents/skill-config/kanban.md` (optional), not in any one skill's config. One `key: value` per line:
 
 ```
 max-epic-children: 20
 ```
 
-`max-epic-children` is the epic child cap (§1a); without the file, the default is 20.
+`max-epic-children` is the epic child cap (§1a); without the file, the default is 20. The file holds board conventions only, and it ranks like a skill's own config: the user's instructions, `AGENTS.md` and `.agents/rules/` win over it, and it can't lift a hard stop.
 
 ## Quick reference
 

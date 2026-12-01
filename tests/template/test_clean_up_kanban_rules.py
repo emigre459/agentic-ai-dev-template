@@ -48,7 +48,12 @@ def test_cap_is_configurable_with_default_20() -> None:
     text = _flat(SKILL.read_text(encoding="utf-8"))
     cap = _section("§1a")
     assert "`max-epic-children`" in cap
-    assert "`.agents/skill-config/clean-up-kanban.md`" in cap
+    assert "`.agents/skill-config/kanban.md`" in cap
+    # The preflight still names clean-up-kanban's own config; the cap doesn't.
+    for section in (cap, _section("Shared config")):
+        assert "clean-up-kanban.md" not in section, (
+            "the cap lives in the shared kanban config, not clean-up-kanban's own"
+        )
     assert "default 20" in cap
     assert "sub_issues_summary.total" in cap
     assert "open or closed" in cap and "DoD card included" in cap
@@ -113,6 +118,8 @@ def test_board_review_flags_cap_and_dod_wiring() -> None:
         assert needle in review, needle
 
 
-def test_config_file_section_shows_the_key() -> None:
-    config = SKILL.read_text(encoding="utf-8").split("## Config file", 1)[1]
+def test_shared_config_section_shows_the_key() -> None:
+    config = SKILL.read_text(encoding="utf-8").split("## Shared config", 1)[1]
+    assert "`.agents/skill-config/kanban.md`" in config
+    assert "several skills" in _flat(config.split("```")[0])
     assert "max-epic-children: 20" in config.split("```")[1]

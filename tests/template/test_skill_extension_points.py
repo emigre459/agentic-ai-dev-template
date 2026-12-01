@@ -285,8 +285,9 @@ def test_readme_lists_every_shipped_skill(skill_md: Path) -> None:
         ("daily-update", (".agents/skill-config/daily-update.md",)),
         (
             "clean-up-kanban",
-            (".agents/skill-config/clean-up-kanban.md", "max-epic-children"),
+            (".agents/skill-config/kanban.md", "max-epic-children"),
         ),
+        ("plan-issues", (".agents/skill-config/kanban.md", "max-epic-children")),
         ("upgrade-deps", ("sweep", ".github/dependabot.yml")),
     ],
 )
@@ -391,6 +392,28 @@ def test_skill_config_keys_are_kebab_case(skill: str) -> None:
         spaced = key.replace("-", " ")
         assert f"`{spaced}`" not in flat, spaced
         assert f"**{spaced}**" not in flat, spaced
+
+
+# Shared topic files under `.agents/skill-config/` hold keys several skills read.
+# A topic must never share a name with a skill, or its file would read as that
+# one skill's config.
+SHARED_CONFIG = {"kanban": ("max-epic-children",)}
+
+
+@pytest.mark.parametrize("topic", sorted(SHARED_CONFIG))
+def test_shared_config_name_is_no_skill(topic: str) -> None:
+    assert not (SKILLS_DIR / topic).exists(), (
+        f"`.agents/skill-config/{topic}.md` is a shared topic file; "
+        f"a skill named {topic!r} would read it as its own config"
+    )
+
+
+def test_readme_documents_shared_topic_files() -> None:
+    section = " ".join(_readme_section().split())
+    assert ".agents/skill-config/<topic>.md" in section
+    assert ".agents/skill-config/kanban.md" in section
+    for key in SHARED_CONFIG["kanban"]:
+        assert f"{key}:" in section, key
 
 
 def test_clean_up_kanban_examples_are_generic() -> None:
