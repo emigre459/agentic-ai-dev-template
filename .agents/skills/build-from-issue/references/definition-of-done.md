@@ -138,6 +138,11 @@ item 3's follow-on cards and re-homes, and the gap cards above.
 4. **Wire** each new or re-homed card to block it, as `plan-issues` Phase 5 "DoD
    edges" does (dependent = the DoD card, blocker = the card's database ID), and read
    each edge back. A re-homed card first drops its edge to the old epic's DoD card,
-   or that card stays blocked by work that is no longer its epic's:
+   or that card stays blocked by work that is no longer its epic's. Read the old DoD
+   card's blockers,
+   `gh api repos/<owner>/<repo>/issues/<old-dod>/dependencies/blocked_by --paginate --jq '.[].id'`.
+   Only if the card's ID is listed, drop the edge with
    `gh api -X DELETE repos/<owner>/<repo>/issues/<old-dod>/dependencies/blocked_by/<card-db-id>`
-   (unlinking, not deleting an issue).
+   (unlinking, not deleting an issue). The edge may already be gone: a hand-nested
+   card may never have been wired, or the re-parent in step 2 dropped it. GitHub
+   refuses to delete a missing edge.

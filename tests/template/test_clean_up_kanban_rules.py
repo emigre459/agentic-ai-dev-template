@@ -136,3 +136,9 @@ def test_reparent_drops_the_old_dod_edge() -> None:
     assert "unlinking, not deleting an issue" in s3
     assert "before wiring" in s3
     assert "confirm the card's ID is gone" in s3
+
+
+def test_reparent_deletes_the_old_dod_edge_only_when_present() -> None:
+    s3 = _section("§3")
+    assert "/dependencies/blocked_by --paginate --jq '.[].id'" in s3
+    assert "Only if the card's ID is listed" in s3

@@ -260,3 +260,10 @@ def test_at_cap_override_and_ceiling() -> None:
     assert "`Would-be epic: <title>`" in at_cap, "the escape hatch at 51 children"
     assert "explicit insistence" in at_cap
     assert "refuses" not in at_cap, "plan-issues allows a 1-member epic on insistence"
+
+
+def test_rehome_deletes_the_old_dod_edge_only_when_present() -> None:
+    """§3 Re-parents may already have dropped it; a second DELETE would 404."""
+    rule = _ref("Filing cards under an epic")
+    assert "/dependencies/blocked_by --paginate --jq '.[].id'" in rule
+    assert "Only if the card's ID is listed" in rule

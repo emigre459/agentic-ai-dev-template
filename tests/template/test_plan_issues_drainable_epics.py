@@ -209,3 +209,10 @@ def test_enforcement_map_names_the_dropped_edge() -> None:
     text = _flat(SKILL.read_text(encoding="utf-8"))
     row = text.split("| DoD card with every epic |", 1)[1].split(" | ", 2)[1]
     assert "old epic's DoD card" in row
+
+
+def test_old_dod_edge_is_deleted_only_when_present() -> None:
+    """A hand-nested card may never have blocked the old DoD card: no 404 stop."""
+    para = _rehome_paragraph()
+    assert "/dependencies/blocked_by --paginate --jq '.[].id'" in para
+    assert "Only if the card's ID is listed" in para
