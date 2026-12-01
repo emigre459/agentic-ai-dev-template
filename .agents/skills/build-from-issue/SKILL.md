@@ -30,6 +30,8 @@ digraph build_from_issue {
     "0. Propose next\n(no-target mode: ready set + in-flight + assignees)" [shape=box];
     "Target issue known?" [shape=diamond];
     "1. Fetch issue" [shape=box];
+    "DoD card?" [shape=diamond];
+    "DoD path: verify End-state, close or file gaps\n(references/definition-of-done.md)" [shape=box];
     "1a. Branch-name gate\n(repo branch pattern; rename a fresh\nlauncher-named workspace in place)" [shape=box];
     "1b. Issue matches current branch?" [shape=diamond];
     "1c. Mismatch gate (AskUserQuestion):\nworktree off main + link, or this branch?" [shape=diamond];
@@ -62,7 +64,11 @@ digraph build_from_issue {
     "Target issue known?" -> "1. Fetch issue" [label="yes"];
     "Target issue known?" -> "0. Propose next\n(no-target mode: ready set + in-flight + assignees)" [label="no"];
     "0. Propose next\n(no-target mode: ready set + in-flight + assignees)" -> "1. Fetch issue" [label="user picks"];
-    "1. Fetch issue" -> "1a. Branch-name gate\n(repo branch pattern; rename a fresh\nlauncher-named workspace in place)" -> "1b. Issue matches current branch?";
+    "1. Fetch issue" -> "DoD card?";
+    "DoD card?" -> "DoD path: verify End-state, close or file gaps\n(references/definition-of-done.md)" [label="yes (labeled definition-of-done)"];
+    "DoD path: verify End-state, close or file gaps\n(references/definition-of-done.md)" -> "Done";
+    "DoD card?" -> "1a. Branch-name gate\n(repo branch pattern; rename a fresh\nlauncher-named workspace in place)" [label="no"];
+    "1a. Branch-name gate\n(repo branch pattern; rename a fresh\nlauncher-named workspace in place)" -> "1b. Issue matches current branch?";
     "1b. Issue matches current branch?" -> "1f. Parent-epic context + repo-staleness gate" [label="yes"];
     "1b. Issue matches current branch?" -> "1c. Mismatch gate (AskUserQuestion):\nworktree off main + link, or this branch?" [label="no"];
     "1c. Mismatch gate (AskUserQuestion):\nworktree off main + link, or this branch?" -> "1d. gh issue develop → linked branch\n+ superpowers:using-git-worktrees" [label="worktree"];
@@ -101,7 +107,7 @@ digraph build_from_issue {
 **Trigger:** invoked with NO issue number and none derivable from the branch (on `main`, or a non-conventional branch name). Instead of just asking for a number, compute a grounded recommendation. The logic lives in `clean-up-kanban` §7 — read it; this step is its session-start call site (Step 11b is the PR-created call site; keep them consistent).
 
 1. **Identify the invoking user**: `gh api user --jq .login`.
-2. **Gather** (per §7): open epics (Stage, epic-level blocked-by chain, body story order), each epic's ready set (GH-native blockers all closed), the in-flight map (open PRs → definite; active remote branches matching the branch pattern (resolve it first, Step 1a item 1; by default `{number}-*`) / `gh issue develop --list` links → probable; stale branches → resume candidates; Project Status when populated), and assignees on both cards and epics.
+2. **Gather** (per §7): open epics (Stage, epic-level blocked-by chain, body story order), each epic's ready set (GH-native blockers all closed; an epic's own sub-issues don't count as its blockers, so its children stay ready while its DoD card waits, and the DoD card is ready once every sibling closes), the in-flight map (open PRs → definite; active remote branches matching the branch pattern (resolve it first, Step 1a item 1; by default `{number}-*`) / `gh issue develop --list` links → probable; stale branches → resume candidates; Project Status when populated), and assignees on both cards and epics.
 3. **Rank** per §7: assigned-to-invoker first → Stage → Priority → epic drain order → epic prose as tiebreaker. **Exclude** anything in-flight or assigned to another user, each exclusion grounded in its evidence ("#42: branch `42-…` pushed 2h ago by <teammate>").
 4. **Present via `AskUserQuestion`**: primary pick per unblocked epic track + the parallel-safe set (for spinning up concurrent sessions) + any resume candidates. The user picks; proceed to Step 1 with that number. **Picking a RESUME candidate** (started-and-stalled) means resuming its existing branch: Step 1d checks out the stale linked branch instead of creating a fresh one — never re-scaffold work that already has commits.
 5. If the user picks an EXCLUDED item anyway (it's their board), surface the exclusion's evidence IMMEDIATELY — at pick time, before any branch/context work — matched to WHY it was excluded:
@@ -124,6 +130,8 @@ digraph build_from_issue {
      --json number,title,body,labels,state,url,assignees,milestone
    ```
    Read the full body — particularly the `## Acceptance criteria` section (or whatever prose states "done"), which Step 7 will audit.
+
+   **A DoD card** (its labels include `definition-of-done`) is verified, not built: follow `references/definition-of-done.md` instead of Steps 1a–12 (no branch, no PR).
 5. If no target issue number can be determined (none given, none in the branch name), you should already have run **Step 0** (propose next) — if you somehow reached here without a target, go back and run it now rather than asking for a bare number.
 
 ## Step 1a: Branch-Name Gate
@@ -446,11 +454,11 @@ If Step 7 surfaced any approved deviations, surface them in the PR body under a 
 
 Three quick actions the moment the PR exists, so momentum survives the review gap. (The next-card computation here is `clean-up-kanban` §7 — the same logic as Step 0, evaluated at PR time; keep them consistent.)
 
-1. **Propose the next card — full §7 output shape, evaluated as-if-merged.** Compute per `clean-up-kanban` §7 with ONE deliberate deviation from Step 0's evaluation point: treat THIS PR as already merged (its issue closed, its blocked-by edges satisfied) — that is what makes "the card this PR naturally unblocks" rankable while the PR is still open. Output: primary pick per unblocked epic track (the current track's primary is normally the just-unblocked card), the **parallelizable-with-this-PR** set, resume candidates, and evidence-backed exclusions. Tell the user directly. **Orphan fallback:** when the issue has no parent epic (Step 1f orphan path, incl. would-be-epic cards), derive the picks from the GH dependency graph alone — cards wired blocked-by this issue; if none, recommend from the board's Stage/Priority ordering and say the pick has no epic context.
+1. **Propose the next card — full §7 output shape, evaluated as-if-merged.** Compute per `clean-up-kanban` §7 with ONE deliberate deviation from Step 0's evaluation point: treat THIS PR as already merged (its issue closed, its blocked-by edges satisfied) — that is what makes "the card this PR naturally unblocks" rankable while the PR is still open. Output: primary pick per unblocked epic track (the current track's primary is normally the just-unblocked card), the **parallelizable-with-this-PR** set, resume candidates, and evidence-backed exclusions. An epic's own sub-issues don't count as its blockers (§7), so when this PR closes the last open sibling of an epic's DoD card, that DoD card is the current track's primary pick. Tell the user directly. **Orphan fallback:** when the issue has no parent epic (Step 1f orphan path, incl. would-be-epic cards), derive the picks from the GH dependency graph alone — cards wired blocked-by this issue; if none, recommend from the board's Stage/Priority ordering and say the pick has no epic context.
 2. **Slack posting is off by default.** Item 1's recommendation goes **to the user in chat**, not to a team channel: a per-PR posting cadence is noise, and an ignored post is worse than none. Post the momentum message to the team's Slack build channel **only if the user explicitly asks this session and the repo has such a channel convention** (via the Slack MCP `slack_send_message`), formatted exactly:
    > Issue #X (<3-4 word summary>) is in PR now, recommend working on issue #Y when it finishes. [Issues #Z, #A can be parallelized with #X too.] [Other tracks ready next: #P (epic #E), #Q (epic #F).]
    `#Y` is the CURRENT track's next pick from item 1 (as-if-merged). Each bracketed clause is optional and appears **iff its set is non-empty**, and each stays literally true: the first carries ONLY the parallelizable-with-this-PR set; the second carries other tracks' primary picks. Nothing item 1 computed is dropped, and nothing is mislabeled as parallel work. If nothing is unblocked (epic drained or all successors blocked elsewhere), say that instead: "…is in PR now; epic #E has no unblocked successor — next work comes from epic #F per the roadmap." For orphan/would-be-epic builds (item 1's fallback), never name epics — use: "…is in PR now; no parent epic — recommend #Y next per the dependency graph" (or "…per the board's Stage/Priority ordering" when the graph offers nothing).
-3. **Kanban re-sync for build-time decisions.** Building almost always decides things the board doesn't know yet (a stopgap became permanent, a card's scope shrank, a follow-on gap surfaced, an assumption in a sibling card broke). Sweep the decisions made during THIS build and write them back: amendment blocks on affected cards, new follow-on cards (with parent epic), closures for cards this PR obsoletes — per `clean-up-kanban` §3 discipline, with user approval for creations/closures. Do not let build-time knowledge evaporate into the PR description alone.
+3. **Kanban re-sync for build-time decisions.** Building almost always decides things the board doesn't know yet (a stopgap became permanent, a card's scope shrank, a follow-on gap surfaced, an assumption in a sibling card broke). Sweep the decisions made during THIS build and write them back: amendment blocks on affected cards, new follow-on cards (with parent epic), closures for cards this PR obsoletes — per `clean-up-kanban` §3 discipline, with user approval for creations/closures. Do not let build-time knowledge evaporate into the PR description alone. File or re-home a card under an epic by "Filing cards under an epic" in `references/definition-of-done.md`: the cap check, then wire it to block the epic's DoD card.
 
 ## Step 12: PR Follow-Up
 
@@ -464,6 +472,7 @@ For individual reviewer comments — particularly any that seem unclear, technic
 
 ## Red Flags — Stop and Reassess
 
+- Brainstorming a spec, creating a branch or opening a PR for a DoD card (labeled `definition-of-done`), or closing its epic without the user's OK: a DoD card follows `references/definition-of-done.md`.
 - Building a target issue whose number doesn't match the current branch **without running the Step 1b mismatch gate** — silently coding on `main` or on an unrelated issue's branch is exactly what the gate prevents.
 - Creating a worktree in Step 1d without linking the branch to the issue card (`gh issue develop`), or without verifying the link with `--list`.
 - Proceeding on the current branch in Step 1e without first stating its name out loud.

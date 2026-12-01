@@ -7,6 +7,11 @@ blockers that are its own sub-issues). Building one is verification, not code: t
 file replaces Steps 1a–12 of `SKILL.md` when the target is a DoD card. It also holds
 the rule for any card `build-from-issue` files under an epic (the last section).
 
+## Contents
+
+- When it applies · Verify the End-state · Everything shown · A gap
+- At the cap · Successor epic · After · Filing cards under an epic
+
 ## When it applies
 
 The target issue (Step 1) carries the `definition-of-done` label.

@@ -50,7 +50,9 @@ def test_workflow_diagram_routes_step_1_through_the_gate() -> None:
     )
     assert node, "the diagram needs a '1a. Branch-name gate' node"
     name = node.group(1)
-    assert f'"1. Fetch issue" -> "{name}"' in diagram
+    # A DoD card (#116) branches off before the gate; everything else goes through it.
+    assert '"1. Fetch issue" -> "DoD card?"' in diagram
+    assert f'"DoD card?" -> "{name}" [label="no"]' in diagram
     assert f'"{name}" -> "1b. Issue matches current branch?"' in diagram
     assert '"1. Fetch issue" -> "1b. Issue matches current branch?"' not in diagram
 

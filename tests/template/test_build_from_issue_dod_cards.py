@@ -142,3 +142,43 @@ def test_filing_rule_creates_missing_dod_card() -> None:
     rule = _ref("Filing cards under an epic")
     assert "every open sibling" in rule
     assert "only if that edge is missing" in rule
+
+
+# --- SKILL.md pointers --------------------------------------------------------
+
+
+def test_step0_states_own_children_exclusion() -> None:
+    step0 = _section(_SKILL, "Step 0")
+    assert "own sub-issues" in step0
+    assert "DoD card" in step0
+
+
+def test_step11b_states_exclusion_and_as_if_merged_dod() -> None:
+    step11b = _section(_SKILL, "Step 11b")
+    assert "own sub-issues" in step11b
+    assert "last open sibling" in step11b
+
+
+def test_step1_routes_dod_cards() -> None:
+    step1 = _section(_SKILL, "Step 1: Fetch the Issue")
+    assert "`definition-of-done`" in step1
+    assert "references/definition-of-done.md" in step1
+
+
+def test_workflow_diagram_has_dod_branch() -> None:
+    text = _SKILL.read_text(encoding="utf-8")
+    diagram = text.split("digraph build_from_issue", 1)[1].split("```", 1)[0]
+    assert '"DoD card?"' in diagram
+    assert "references/definition-of-done.md" in diagram
+
+
+def test_step11b_filing_rule_points_to_reference() -> None:
+    step11b = _section(_SKILL, "Step 11b")
+    assert "Filing cards under an epic" in step11b
+    assert "references/definition-of-done.md" in step11b
+
+
+def test_red_flag_dod_pr() -> None:
+    flags = _section(_SKILL, "Red Flags")
+    assert "DoD card" in flags
+    assert "PR" in flags
