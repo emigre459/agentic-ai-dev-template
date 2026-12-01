@@ -32,9 +32,7 @@ def _phase(name: str) -> str:
         fences don't end it.
     """
     lines = SKILL.read_text(encoding="utf-8").splitlines()
-    start = next(
-        i for i, ln in enumerate(lines) if ln.startswith(f"### Phase {name} ")
-    )
+    start = next(i for i, ln in enumerate(lines) if ln.startswith(f"### Phase {name} "))
     body: list[str] = []
     in_fence = False
     for line in lines[start + 1 :]:

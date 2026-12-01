@@ -51,9 +51,9 @@ def test_cap_is_configurable_with_default_20() -> None:
     assert "`.agents/skill-config/kanban.md`" in cap
     # The preflight still names clean-up-kanban's own config; the cap doesn't.
     for section in (cap, _section("Shared config")):
-        assert "clean-up-kanban.md" not in section, (
-            "the cap lives in the shared kanban config, not clean-up-kanban's own"
-        )
+        assert (
+            "clean-up-kanban.md" not in section
+        ), "the cap lives in the shared kanban config, not clean-up-kanban's own"
     assert "default 20" in cap
     assert "sub_issues_summary.total" in cap
     assert "open or closed" in cap and "DoD card included" in cap
