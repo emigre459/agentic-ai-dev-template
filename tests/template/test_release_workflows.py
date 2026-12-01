@@ -415,9 +415,7 @@ def test_release_skill_gates_publish_on_user_ok() -> None:
     text = _skill_text("release")
     assert "AskUserQuestion" in text
     assert "release.yml" in text
-    assert "make skills_lock TAG=" in text
     assert "at most one paragraph" in text
-    assert "release-pin-v" in text
     # The skill never merges and never publishes without the user's OK.
     assert "never publish without the user's explicit OK for that release" in text
     assert "never merges anything" in text
@@ -722,6 +720,29 @@ def test_the_shipped_release_skill_has_no_template_release_check() -> None:
     assert "-- .agents/skills/" not in text
     assert "recommend not releasing" not in text
     assert "changes no skill" not in text
+
+
+def test_the_shipped_release_skill_has_no_re_pin_step() -> None:
+    text = _skill_text("release")
+    assert "## Step 7" not in text
+    assert "re-pin" not in text
+    assert "make skills_lock" not in text
+    assert "release-pin-v" not in text
+    # The shared "Repo config first" preamble names it; the steps must not.
+    assert "scripts/init_template.py" not in text.split("## Overview", 1)[1]
+
+
+def test_the_template_release_config_offers_the_re_pin_pr() -> None:
+    config = _RELEASE_CONFIG.read_text()
+    section = config.split("## After Step 6: re-pin the skills", 1)[1]
+    # Offered, never automatic; opened on the user's OK and merged by the user.
+    assert "AskUserQuestion" in section
+    assert "git switch -c release-pin-vX.Y.Z origin/main" in section
+    assert "make skills_lock TAG=vX.Y.Z" in section
+    assert ".github/template-skills-lock.json" in section
+    assert "pr-check-scope" in section and "resolve-pr-concerns" in section
+    assert "The user merges it." in section
+    assert "Merging the re-pin PR, or opening it without the user's OK." in config
 
 
 def test_the_template_release_config_shows_the_changed_skills() -> None:

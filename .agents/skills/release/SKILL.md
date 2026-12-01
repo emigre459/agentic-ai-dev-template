@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use when cutting a release of this repo — publishing the version that release-drafter has drafted from the merged PRs. Triggers on /release, "cut a release", "release", "publish a version", "ship a release", "tag a release". Shows the drafted version and its merged PRs, drafts a one-paragraph summary, and only on the user's explicit OK pushes the tag at `main`'s head and publishes onto it through the `release.yml` workflow, and in the template repo offers the re-pin PR.
+description: Use when cutting a release of this repo — publishing the version that release-drafter has drafted from the merged PRs. Triggers on /release, "cut a release", "release", "publish a version", "ship a release", "tag a release". Shows the drafted version and its merged PRs, drafts a one-paragraph summary, and only on the user's explicit OK pushes the tag at `main`'s head and publishes onto it through the `release.yml` workflow.
 allowed-tools: Bash AskUserQuestion Read
 ---
 
@@ -117,16 +117,6 @@ gh release view vX.Y.Z
 
 Use the first command's `tagName` for `vX.Y.Z`. Confirm the tag and the published (non-draft) release exist, then report the release URL and the version, and say so if it differs from the version the user approved. If either is missing, say so; do not claim success.
 
-## Step 7: Re-pin the skills (template repo only)
-
-Run this only in the template repo, recognized by `scripts/init_template.py` at the repo root; in any other repo, stop at Step 6. The template's own lock, `.github/template-skills-lock.json`, records each skill's hash, and a release adds the tag, so repos that install the skills at `vX.Y.Z` can verify them. (It is not at the root: the skills CLI would then hide every skill it lists from `npx skills add`. `make init` turns it into the new repo's `skills-lock.json`.)
-
-Offer it to the user with `AskUserQuestion`; do it only on their OK, never automatically. Then:
-
-1. `git fetch origin --tags`, then branch off the latest `main`: `git switch -c release-pin-vX.Y.Z origin/main`.
-2. `make skills_lock TAG=vX.Y.Z`, which records the tag and its hash for every skill in `.github/template-skills-lock.json`.
-3. Commit and push (the `push-every-commit` rule), then open a PR that names the release it pins. It follows this repo's normal PR rules: the pre-PR check `pr-check-scope` requires (the full `make pr_check` unless the diff qualifies for the light check; if the repo has no `pr-check-scope` rule, run the full `make pr_check`) and green CI first, then `resolve-pr-concerns`. The user merges it.
-
 ## Red flags
 
 - Publishing, pushing the tag, or calling the workflow before the user's explicit OK on the version and the paragraph.
@@ -136,6 +126,4 @@ Offer it to the user with `AskUserQuestion`; do it only on their OK, never autom
 - Sending a `version` other than the one the user approved, or reading the draft after relabeling without first re-running the drafter.
 - Publishing from a branch other than `main`, or hand-editing the release to change its version.
 - A summary of more than one paragraph, or one that lists every PR.
-- Merging the re-pin PR, or opening it without the user's OK.
-- Running the re-pin step in a repo that is not the template.
 - Reporting a release as published without `gh release view` showing it, or verifying Step 1's version instead of the tag that was published.
