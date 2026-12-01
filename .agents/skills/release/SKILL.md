@@ -61,13 +61,22 @@ gh run watch <run-id> --exit-status
 
 Take the run whose `createdAt` is after the recorded time (list again after a few seconds if none is yet), not an older run. Once it succeeds, go back to Step 1 and read the draft again.
 
+**In the template repo** (recognized by `scripts/init_template.py` at the repo root), also show which skills the release changes. A template release is what consumer repos install: their nightly skills update moves every pinned skill to the newest release and auto-merges it, whether or not a skill changed. Compare `.agents/skills/` (every folder in it is a published skill) with the last published release, the `tagName` from Step 0's command:
+
+```bash
+git fetch origin --tags
+git diff --stat <last published tag> origin/main -- .agents/skills/
+```
+
+List the changed skills by folder name next to the version. If none changed, the release would send every consumer an update PR that changes no skill: say so, recommend not releasing, and leave the draft to collect PRs until one changes a skill. Go on only if the user chooses to release anyway (say, a workflow fix that repos made from the template should start from); otherwise stop. In any other repo skip this: its releases are of its own code.
+
 ## Step 3: Draft the summary
 
 Write **at most one paragraph** on what the release delivers, for a reader who will not read the PR list: the outcome, not the file changes. It becomes the opening of the release notes, above the PR list. Do not restate every PR. Use no `$` in it: release-drafter substitutes `$VARIABLES` such as `$RESOLVED_VERSION` in the header, so a `$word` could be replaced in the published text.
 
 ## Step 4: Get the user's explicit OK
 
-Use `AskUserQuestion` to show the version and the paragraph exactly as they will be published, and ask for approval of both. Treat anything other than a clear yes as no: revise and ask again. Never publish without it, and an OK for one release does not carry over to the next.
+Use `AskUserQuestion` to show the version and the paragraph exactly as they will be published (in the template repo, with the changed skills from Step 2), and ask for approval of both. Treat anything other than a clear yes as no: revise and ask again. Never publish without it, and an OK for one release does not carry over to the next.
 
 ## Step 5: Push the tag, then publish
 
@@ -132,6 +141,7 @@ Offer it to the user with `AskUserQuestion`; do it only on their OK, never autom
 - Publishing, pushing the tag, or calling the workflow before the user's explicit OK on the version and the paragraph.
 - Force-pushing a tag, or deleting one without the user's explicit OK, or retrying a tag push a repository rule refused.
 - Dispatching the workflow without first checking `main` is still at the tagged commit.
+- Publishing a template release that changes no skill without the user choosing to, or without showing them the changed skills first.
 - Publishing the first release of a repo with no published release (Step 0) without offering the `v0.0.0` baseline, or creating the baseline without the user's OK.
 - Sending a `version` other than the one the user approved, or reading the draft after relabeling without first re-running the drafter.
 - Publishing from a branch other than `main`, or hand-editing the release to change its version.

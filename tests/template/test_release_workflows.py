@@ -703,3 +703,34 @@ def test_runbook_calls_the_actions_remotely_as_consumers_do() -> None:
     assert "skills-cli/package.json" in section4h  # the failure this step exists for
     results = _KIT.read_text().split("## 7. Results", 1)[1]
     assert "| 4h |" in results
+
+
+# --- a template release must change a skill consumers install ------------------
+#
+# Consumer repos' nightly skills update moves every pinned skill to the template's
+# newest release and auto-merges it, whether or not a skill changed. So in the
+# template repo the release skill shows which skills changed since the last
+# published release, and recommends not releasing when none did.
+
+
+def test_release_skill_shows_the_changed_skills_in_the_template() -> None:
+    text = _skill_text("release")
+    step2 = text.split("## Step 2")[1].split("## Step 3")[0]
+    assert "scripts/init_template.py" in step2  # template repo only
+    assert "git fetch origin --tags" in step2
+    assert "git diff --stat <last published tag> origin/main -- .agents/skills/" in (
+        step2
+    )
+    # No changed skill: recommend not releasing; go on only by the user's choice.
+    assert "recommend not releasing" in step2
+    assert "chooses to release anyway" in step2
+    step4 = text.split("## Step 4")[1].split("## Step 5")[0]
+    assert "changed skills" in step4
+    red_flags = text.split("## Red flags", 1)[1]
+    assert "changes no skill" in red_flags
+
+
+def test_readme_says_a_template_release_should_change_a_skill() -> None:
+    readme = " ".join(_readme().split())
+    release = readme.split("## Cutting a release", 1)[1].split("## Prerequisites")[0]
+    assert "changes no skill" in release
