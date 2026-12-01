@@ -182,3 +182,16 @@ def test_red_flag_dod_pr() -> None:
     flags = _section(_SKILL, "Red Flags")
     assert "DoD card" in flags
     assert "PR" in flags
+
+
+# --- build-from-issue reads the shared kanban config ---------------------------
+
+
+def test_shared_config_lists_build_from_issue() -> None:
+    assert "`build-from-issue`" in _section(_KANBAN, "Shared config")
+
+
+def test_readme_shared_topic_note_lists_build_from_issue() -> None:
+    text = _README.read_text(encoding="utf-8")
+    note = text.split("**Shared topic files.**", 1)[1].split("\n## ", 1)[0]
+    assert "`build-from-issue`" in note

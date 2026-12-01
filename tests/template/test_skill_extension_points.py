@@ -288,6 +288,10 @@ def test_readme_lists_every_shipped_skill(skill_md: Path) -> None:
             (".agents/skill-config/kanban.md", "max-epic-children"),
         ),
         ("plan-issues", (".agents/skill-config/kanban.md", "max-epic-children")),
+        (
+            "build-from-issue",
+            (".agents/skill-config/kanban.md", "max-epic-children"),
+        ),
         ("upgrade-deps", ("sweep", ".github/dependabot.yml")),
     ],
 )

@@ -160,7 +160,7 @@ This classifier is why the **push-every-commit rule** exists (`.agents/rules/sha
 
 ## Shared config
 
-The cap is a board convention that several skills read (today this one and `plan-issues`), so it lives in a shared topic file, `.agents/skill-config/kanban.md` (optional), not in any one skill's config. One `key: value` per line:
+The cap is a board convention that several skills read (today this one, `plan-issues` and `build-from-issue`), so it lives in a shared topic file, `.agents/skill-config/kanban.md` (optional), not in any one skill's config. One `key: value` per line:
 
 ```
 max-epic-children: 20

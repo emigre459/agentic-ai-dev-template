@@ -192,7 +192,7 @@ Each skill reads `.agents/skill-config/<skill>.md` when the repo has one (see
 
 | Skill | What it does | Repo-owned config |
 |---|---|---|
-| `build-from-issue` | Issue to merge-ready PR: brainstorm, spec and plan, TDD, E2E, acceptance audit, PR, follow-up | Branch pattern in its skill-config |
+| `build-from-issue` | Issue to merge-ready PR: brainstorm, spec and plan, TDD, E2E, acceptance audit, PR, follow-up; on a definition-of-done card, verifies the epic's End-state and closes it | Branch pattern in its skill-config; `max-epic-children` in the shared `.agents/skill-config/kanban.md` when it files cards under an epic |
 | `plan-issues` | Decompose an idea or epic into issue cards on the board; stops at the epic child cap and creates each epic's definition-of-done card | `max-epic-children` in the shared `.agents/skill-config/kanban.md` |
 | `clean-up-kanban` | Board review, epic template and hygiene rules, epic child cap and definition-of-done card | `max-epic-children` (epic child cap) in the shared `.agents/skill-config/kanban.md` |
 | `resolve-pr-concerns` | Drive an open PR to merge-ready: reviewer rounds, CI, human reviews | `.github/pr-reviewer.json`; `.github/docs-only-paths.json` and `.github/skills-update-lane.json` (opt-in) |
@@ -385,7 +385,7 @@ merging without your one-off OK is a hard stop.
 `.agents/skill-config/<topic>.md`, named after its topic rather than any one skill,
 so no skill's config steers another. It ranks like a skill's own config. The only
 one today is `.agents/skill-config/kanban.md`, for board conventions that
-`clean-up-kanban` and `plan-issues` share:
+`clean-up-kanban`, `plan-issues` and `build-from-issue` share:
 
 ```markdown
 <!-- .agents/skill-config/kanban.md -->
