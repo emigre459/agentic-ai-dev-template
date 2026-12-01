@@ -24,7 +24,8 @@ created when a repo is set up from the template, not only `definition-of-done`.
    in that epic's body: `Child cap override — YYYY-MM-DD: <N> (<reason>)`. The
    newest such line wins; overrides are never silent.
 3. **The DoD card (new §1b).** One per epic, labeled `definition-of-done`, titled
-   `[DoD] <epic title without the [EPIC] prefix>`. Its acceptance is drawn from
+   `[Epic DoD] <epic title without the [EPIC] prefix>` (the user's call: "Epic" keeps it
+   from reading as a card's own acceptance criteria). Its acceptance is drawn from
    the epic's `## End-state`: each item shown working on `main` or a gap card
    filed under the epic, then the epic closed with a comment linking the merged
    PRs. Wiring: every sibling blocks the DoD card, and the DoD card blocks the
