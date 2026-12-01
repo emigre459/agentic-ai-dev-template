@@ -115,7 +115,12 @@ def test_at_cap_one_vs_many() -> None:
 
 def test_successor_epic_wiring() -> None:
     successor = _ref("Successor epic")
-    for needle in ("/plan-issues", "`## Foundation`", "blocked by this epic", "amendment"):
+    for needle in (
+        "/plan-issues",
+        "`## Foundation`",
+        "blocked by this epic",
+        "amendment",
+    ):
         assert needle in successor, needle
 
 
