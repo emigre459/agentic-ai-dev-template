@@ -92,9 +92,10 @@ passed before.
 **At the cap.** Gap cards follow the cap like any child (`clean-up-kanban` §1a), so
 an epic at its cap can't take them. Two ways out, the user picks:
 
-- **One gap card:** recommend a one-off cap override (+1, recorded in the epic body
-  per §1a) and keep the gap under this epic. A successor epic would have a single
-  member, which `plan-issues`' would-be-epic rule refuses to create.
+- **One gap card:** a one-off cap override (+1, recorded in the epic body per §1a),
+  keeping the gap under this epic. No successor epic is offered: it would have a
+  single member, which `plan-issues`' would-be-epic rule refuses to create. (Branch
+  review: offering it would have led nowhere.)
 - **Two or more:** recommend a successor epic (below); the override stays on offer.
 
 **Successor epic.** When the epic is at its cap, or the user decides the remaining
