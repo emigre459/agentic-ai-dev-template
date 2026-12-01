@@ -84,6 +84,19 @@ linking the merged PRs. Read back both states.
 filed under the epic via the filing rule below, so it blocks the DoD card. The DoD
 card stays open with a comment holding the audit and links to the gap cards. No PR.
 
+**Coming back.** The gap cards block the DoD card, so it drops out of the ready set
+and returns (Steps 0 / 11b) once they all close. The next DoD run re-checks the
+whole End-state, not just the gaps, since later merges can regress an item that
+passed before.
+
+**At the cap.** Gap cards follow the cap like any child (`clean-up-kanban` §1a), so
+an epic at its cap can't take them. Two ways out, the user picks:
+
+- **One gap card:** recommend a one-off cap override (+1, recorded in the epic body
+  per §1a) and keep the gap under this epic. A successor epic would have a single
+  member, which `plan-issues`' would-be-epic rule refuses to create.
+- **Two or more:** recommend a successor epic (below); the override stays on offer.
+
 **Successor epic.** When the epic is at its cap, or the user decides the remaining
 End-state belongs to a later push: the gap cards go under a successor epic created
 through `/plan-issues` (its `## Foundation` names this epic; it gets its own DoD
