@@ -13,5 +13,15 @@
     "name": "major",
     "color": "b60205",
     "description": "Release: bump the major version (breaking change)"
+  },
+  {
+    "name": "EPIC",
+    "color": "3e4b9e",
+    "description": "Drainable parent issue that maps its children"
+  },
+  {
+    "name": "definition-of-done",
+    "color": "5319e7",
+    "description": "The card that verifies an epic's end-state and closes it; every sibling blocks it"
   }
 ]

@@ -39,7 +39,7 @@ def test_load_desired_reads_all_files() -> None:
         ]
         == "enabled"
     )
-    assert [label["name"] for label in desired.labels] == ["patch", "minor", "major"]
+    assert [label["name"] for label in desired.labels] == ["patch", "minor", "major", "EPIC", "definition-of-done"]
 
 
 def test_current_rulesets_fetches_full_detail_for_main_only() -> None:
@@ -706,10 +706,11 @@ _MINOR = {"name": "minor", "color": "0e8a16", "description": "Bump the minor ver
 _MAJOR = {"name": "major", "color": "b60205", "description": "Bump the major version"}
 
 
-def test_shipped_labels_are_the_three_bump_labels() -> None:
+def test_shipped_labels_have_distinct_colors_and_descriptions() -> None:
     labels = {label["name"]: label for label in load_desired(REPO_SETTINGS).labels}
-    assert set(labels) == {"patch", "minor", "major"}
-    assert len({label["color"] for label in labels.values()}) == 3  # distinct
+    assert {"patch", "minor", "major"} <= set(labels)  # release-drafter's bump labels
+    colors = {label["color"].lower() for label in labels.values()}
+    assert len(colors) == len(labels)  # distinct
     for label in labels.values():
         assert not label["color"].startswith("#")  # the API wants bare hex
         assert label["description"]
@@ -768,6 +769,8 @@ def test_apply_renames_a_case_variant_via_the_live_name() -> None:
         ("PATCH", "repos/acme/repo/labels/Patch", "patch"),
         ("PATCH", "repos/acme/repo/labels/Minor", "minor"),
         ("PATCH", "repos/acme/repo/labels/Major", "major"),
+        ("PATCH", "repos/acme/repo/labels/Epic", "EPIC"),
+        ("PATCH", "repos/acme/repo/labels/Definition-of-done", "definition-of-done"),
     ]
     assert not any(m == "POST" for m, _, _ in gh.label_writes)
 
@@ -801,13 +804,13 @@ def test_bootstrap_phase_includes_labels() -> None:
     assert (
         main(["--repo", "acme/repo", "--phase", "bootstrap", "--yes"], runner=gh) == 0
     )
-    assert [w[2]["name"] for w in gh.label_writes] == ["patch", "minor", "major"]
+    assert [w[2]["name"] for w in gh.label_writes] == ["patch", "minor", "major", "EPIC", "definition-of-done"]
 
 
 def test_final_phase_includes_labels() -> None:
     gh = _FakeGh(_repo("Organization", "public"), labels=[])
     assert main(["--repo", "acme/repo", "--yes"], runner=gh) == 0
-    assert [w[2]["name"] for w in gh.label_writes] == ["patch", "minor", "major"]
+    assert [w[2]["name"] for w in gh.label_writes] == ["patch", "minor", "major", "EPIC", "definition-of-done"]
 
 
 def test_apply_creates_labels_via_gh() -> None:
@@ -826,6 +829,8 @@ def test_apply_updates_a_changed_label_via_gh() -> None:
         ("PATCH", "repos/acme/repo/labels/patch"),
         ("PATCH", "repos/acme/repo/labels/minor"),
         ("PATCH", "repos/acme/repo/labels/major"),
+        ("PATCH", "repos/acme/repo/labels/EPIC"),
+        ("PATCH", "repos/acme/repo/labels/definition-of-done"),
     }
 
 

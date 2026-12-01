@@ -2,8 +2,9 @@
 """Reconcile this repo's live settings with .github/repo-settings/.
 
 Covers the `main` ruleset, PR-merge prefs, Dependabot security updates, the
-semver bump labels (`patch` / `minor` / `major`; labels are only ever created or
-updated, never deleted), and, in the bootstrap phase of a repo with no published
+labels the skills apply (the semver bump labels `patch` / `minor` / `major`, plus
+`EPIC` and `definition-of-done`; labels are only ever created or updated, never
+deleted), and, in the bootstrap phase of a repo with no published
 release, a `v0.0.0` baseline release that gives release-drafter something to
 compare the first real release with.
 Reads the canonical settings, diffs them against the live repo (via `gh`), prints

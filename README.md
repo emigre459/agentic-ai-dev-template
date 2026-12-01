@@ -577,7 +577,8 @@ workflow).
 | `minor` | Y | new functionality |
 | `patch`, or no label | Z | everything else |
 
-`make apply_repo_settings_bootstrap` creates the three labels. `build-from-issue`
+`make apply_repo_settings_bootstrap` creates these three, along with the other labels the
+skills apply (all listed in `.github/repo-settings/labels.json`). `build-from-issue`
 suggests a bump when it reads the card and applies the label once the PR exists.
 
 **Publishing** is the `release` skill's job. It finds the draft, shows its version and
