@@ -123,3 +123,16 @@ def test_shared_config_section_shows_the_key() -> None:
     assert "`.agents/skill-config/kanban.md`" in config
     assert "several skills" in _flat(config.split("```")[0])
     assert "max-epic-children: 20" in config.split("```")[1]
+
+
+def test_reparent_drops_the_old_dod_edge() -> None:
+    """A re-parented card unblocks its old epic's DoD card (#123)."""
+    s3 = _section("§3")
+    assert "old epic's open DoD card" in s3
+    assert (
+        "gh api -X DELETE repos/<owner>/<repo>/issues/<old-dod>"
+        "/dependencies/blocked_by/<card-db-id>"
+    ) in s3
+    assert "unlinking, not deleting an issue" in s3
+    assert "before wiring" in s3
+    assert "confirm the card's ID is gone" in s3
