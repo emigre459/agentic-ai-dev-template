@@ -778,3 +778,15 @@ def test_release_docs_say_dependabot_never_picks_the_bump() -> None:
         text = " ".join(path.read_text().split())
         assert "skip-release" in text, f"{name}: say what stops Dependabot's labels"
         assert "Dependabot" in text, name
+
+
+def test_release_skill_catches_dependabot_picking_the_bump() -> None:
+    # labels.json travels with the template, not with the skills: a repo made
+    # before skip-release existed lacks it, and Dependabot's bump labels drive
+    # its draft. Step 2 checks both the label and the draft's PRs (#126).
+    step2 = _skill_text("release").split("## Step 2")[1].split("## Step 3")[0]
+    assert "gh label list" in step2
+    assert "skip-release" in step2
+    assert "gh label create skip-release" in step2
+    assert "app/dependabot" in step2
+    assert "--remove-label" in step2

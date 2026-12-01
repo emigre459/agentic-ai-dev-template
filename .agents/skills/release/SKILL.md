@@ -10,7 +10,7 @@ allowed-tools: Bash AskUserQuestion Read
 
 ## Overview
 
-Publishes the release that `release-drafter` keeps drafted from merged PRs. The version comes from the PR labels (`major`, `minor`; no label means patch), so it is chosen earlier, when PRs are labeled. Only a maintainer's label counts: Dependabot would label its own PRs with the dependency's semver jump, and the repo's `skip-release` label (never put on a PR) stops it. This skill reads the draft, writes a one-paragraph summary, pushes the release tag at `main`'s head under the user's own login, and publishes through `.github/workflows/release.yml`, which runs only from `main` and publishes onto that tag. The workflow never creates the tag, so a repo can let only its admins create release tags: GitHub Actions cannot bypass such a rule in a personally owned repo. **Publishing is outward-facing: never publish without the user's explicit OK for that release, and this skill never merges anything.**
+Publishes the release that `release-drafter` keeps drafted from merged PRs. The version comes from the PR labels (`major`, `minor`; no label means patch), so it is chosen earlier, when PRs are labeled. Only a maintainer's label counts: Dependabot labels its own PRs with the dependency's semver jump unless the repo has a `skip-release` label (never put on a PR), and Step 2 checks for both. This skill reads the draft, writes a one-paragraph summary, pushes the release tag at `main`'s head under the user's own login, and publishes through `.github/workflows/release.yml`, which runs only from `main` and publishes onto that tag. The workflow never creates the tag, so a repo can let only its admins create release tags: GitHub Actions cannot bypass such a rule in a personally owned repo. **Publishing is outward-facing: never publish without the user's explicit OK for that release, and this skill never merges anything.**
 
 ## Step 0: Make sure there is a release to compare with
 
@@ -49,6 +49,11 @@ gh api repos/{owner}/{repo}/releases --jq '[.[]|select(.draft)][0]'
 `null` means there is no draft: nothing has merged since the last release, or the drafter has not run yet. Say so and stop.
 
 ## Step 2: Show what would ship
+
+First check that Dependabot isn't picking the bump. It labels its own PRs `major`, `minor` or `patch` for the dependency's version jump whenever the repo has all three labels, unless a `skip-release` label exists:
+
+- List the repo's labels (`gh label list --limit 200 --json name --jq '.[].name'`). If it has the three bump labels but no `skip-release`, tell the user, and on their OK create it: `gh label create skip-release --color cfd3d7 --description "Never put on a PR. Its existence stops Dependabot adding major/minor/patch labels."`.
+- For each PR in the draft's list, read `gh pr view <n> --json author,labels`. A PR whose author is `app/dependabot` and carries `major`, `minor` or `patch` most likely got that label from Dependabot: name it, and offer to drop the label (`--remove-label`, then re-draft as below). Keep it only if the user says a maintainer chose it.
 
 Show the draft's version (`tag_name`) and the merged-PR list in its body. If the version is not the one the user wants, do not publish. Relabel the PRs that should change the bump (`gh pr edit <n> --add-label minor`, or `major`; drop a label with `--remove-label`). A label change is not a push, so nothing re-drafts on its own: record the time, re-run the drafter on `main`, and wait for that new run:
 

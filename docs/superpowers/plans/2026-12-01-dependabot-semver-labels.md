@@ -22,7 +22,7 @@ Stack: none - a docs/config change with one small test (2 tasks, well under 100 
 ## Review Focus
 
 1. A bump label added with different case (`Major`): the pairing check must still demand `skip-release` (Task 1 test uses casefold).
-2. A label list without the bump labels (a repo that doesn't publish releases): `skip-release` isn't required (Task 1 helper returns no requirement).
+2. A label list without the bump labels: as built, the test is a tripwire instead. It fails if the bump labels leave `labels.json` ("revisit this rule"), since the template always ships them.
 3. Someone applies `skip-release` to a PR thinking it skips a release: description says it's never put on a PR (Task 1 test asserts "never" in the description).
 4. Existing seeded repos: the README one-liner already creates every label in `labels.json`; no new path needed (Task 2 doc names it).
 5. release-drafter giving `skip-release` a meaning later (e.g. `exclude-labels`): out of scope; noted, not tested.
@@ -72,3 +72,12 @@ def test_skip_release_says_it_is_never_put_on_a_pr() -> None:
 - [ ] **Step 3:** Add one or two sentences per file: Dependabot labels its own PRs with the dependency's semver jump whenever all three bump labels exist; the `skip-release` label (in `labels.json`) turns that off, so only a maintainer's label picks the bump. README also says existing repos get it from the label one-liner.
 - [ ] **Step 4:** Run `test_release_workflows.py` → PASS.
 - [ ] **Step 5:** Commit + push.
+
+### Added after the pre-PR review: release Step 2 guard
+
+`labels.json` travels with the template, not with the skills, so a repo made before
+this change keeps getting Dependabot bump labels while its vendored release skill says
+it's protected. The release skill's Step 2 now checks for `skip-release` (offering to
+create it on the user's OK) and flags `app/dependabot` PRs in the draft that carry a
+bump label (offering `--remove-label`). Pinned by
+`test_release_skill_catches_dependabot_picking_the_bump`.

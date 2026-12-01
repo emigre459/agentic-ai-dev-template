@@ -598,7 +598,9 @@ Only a maintainer's label picks the bump. Dependabot labels its own PRs `major`,
 `minor` or `patch` for the dependency's version jump whenever those three labels
 exist, and a dependency's major is not yours. The `skip-release` label in the same
 list turns that off: never put it on a PR, it works by existing. A repo set up
-before it was added gets it from the label one-liner below.
+before it was added gets it from the label one-liner below, at a release that
+includes it; the `release` skill checks for it, and for Dependabot-labeled PRs in the
+draft, before each release.
 
 **Publishing** is the `release` skill's job. It finds the draft, shows its version and
 PR list, writes a summary of at most one paragraph, and asks you to approve both. Only
@@ -651,7 +653,8 @@ skill a source repo's root lock lists, so `npx skills add` would find none.
 
 **In your own repo**, the same flow works once it has the release pieces:
 `.github/release-drafter.yml`, the `release-drafter.yml` and `release.yml` workflows,
-and the three labels. A repo made from the template already has them; an existing
+and the labels (the three bump labels and `skip-release`). A repo made from the
+template already has them; an existing
 repo copies the files from the template at the tag it installed, and creates the labels
 from the template's `.github/repo-settings/labels.json` at that tag (`--force` also
 updates labels that already exist):
