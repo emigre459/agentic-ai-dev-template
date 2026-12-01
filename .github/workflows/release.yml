@@ -1,9 +1,10 @@
 name: release
 
-# Cuts a release by hand: Actions -> release -> Run workflow, with a one-paragraph
-# summary and the version you approved. It publishes the draft that
-# release-drafter keeps up to date (creating the tag), with the summary as the
-# release's header, but only if release-drafter still resolves that version.
+# Cuts a release by hand: push the tag at main's head, then Actions -> release ->
+# Run workflow, with a one-paragraph summary and the version you approved. It
+# publishes the draft that release-drafter keeps up to date onto that tag, with
+# the summary as the release's header, but only if release-drafter still
+# resolves that version and the tag is at main's head.
 
 on:
   workflow_dispatch:
@@ -30,8 +31,8 @@ concurrency:
 jobs:
   release:
     name: publish release
-    # Publishing creates the tag: only ever from main, never from a branch run
-    # that would pin consumers to unmerged code.
+    # Publishing makes the tag a release: only ever from main, never from a
+    # branch run that would pin consumers to unmerged code.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -58,6 +59,32 @@ jobs:
             exit 1
           fi
           echo "release-drafter resolves ${WOULD_PUBLISH}, the approved version."
+      # The tag is pushed by a person (the release skill does it under the user's
+      # login), never created here: a repo can let only its admins create release
+      # tags, and GitHub Actions cannot bypass such a rule in a personally owned
+      # repo. Publishing onto an existing tag creates no ref. The tag must sit at
+      # main's head, the commit release-drafter's notes describe.
+      - name: Check the approved tag is pushed at main's head
+        env:
+          APPROVED_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          main_sha="$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)"
+          if ! tag_ref="$(gh api "repos/${REPO}/git/ref/tags/${APPROVED_VERSION}" --jq '.object.type + " " + .object.sha')"; then
+            echo "::error::Tag ${APPROVED_VERSION} is not on GitHub. The release skill pushes it at main's head before running this workflow. Nothing was published."
+            exit 1
+          fi
+          tag_type="${tag_ref%% *}"
+          tag_sha="${tag_ref#* }"
+          if [ "${tag_type}" = "tag" ]; then
+            tag_sha="$(gh api "repos/${REPO}/git/tags/${tag_sha}" --jq .object.sha)"
+          fi
+          if [ "${tag_sha}" != "${main_sha}" ]; then
+            echo "::error::Tag ${APPROVED_VERSION} points at ${tag_sha}, but main is at ${main_sha}. Nothing was published: the release would not match its notes."
+            exit 1
+          fi
+          echo "Tag ${APPROVED_VERSION} is at main's head (${main_sha})."
       - uses: release-drafter/release-drafter@v7
         id: drafter
         with:

@@ -10,7 +10,7 @@ allowed-tools: Bash AskUserQuestion Read
 
 ## Overview
 
-Publishes the release that `release-drafter` keeps drafted from merged PRs. The version comes from the PR labels (`major`, `minor`; no label means patch), so it is chosen earlier, when PRs are labeled. This skill reads the draft, writes a one-paragraph summary, and publishes through `.github/workflows/release.yml`, which runs only from `main` and creates the tag. **Publishing is outward-facing: never publish without the user's explicit OK for that release, and this skill never merges anything.**
+Publishes the release that `release-drafter` keeps drafted from merged PRs. The version comes from the PR labels (`major`, `minor`; no label means patch), so it is chosen earlier, when PRs are labeled. This skill reads the draft, writes a one-paragraph summary, pushes the release tag at `main`'s head under the user's own login, and publishes through `.github/workflows/release.yml`, which runs only from `main` and publishes onto that tag. The workflow never creates the tag, so a repo can let only its admins create release tags: GitHub Actions cannot bypass such a rule in a personally owned repo. **Publishing is outward-facing: never publish without the user's explicit OK for that release, and this skill never merges anything.**
 
 ## Step 0: Make sure there is a release to compare with
 
@@ -69,9 +69,19 @@ Write **at most one paragraph** on what the release delivers, for a reader who w
 
 Use `AskUserQuestion` to show the version and the paragraph exactly as they will be published, and ask for approval of both. Treat anything other than a clear yes as no: revise and ask again. Never publish without it, and an OK for one release does not carry over to the next.
 
-## Step 5: Publish
+## Step 5: Push the tag, then publish
 
-Record the time just before dispatching, then send the summary and the version as JSON on stdin. `version` is the exact version the user approved in Step 4 (for example `v0.2.0`), never one re-read afterwards. A single-quoted heredoc keeps the shell from running backticks or expanding `$` in the paragraph, so it reaches the workflow as approved:
+The user's OK in Step 4 covers the tag too: push it only after that OK. Tag `main`'s head, under the user's own login, with the exact version the user approved:
+
+```bash
+git fetch origin
+git rev-parse origin/main
+git push origin "$(git rev-parse origin/main):refs/tags/<approved vX.Y.Z>"
+```
+
+If the push is refused by a repository rule, the user may not create release tags in this repo: report the message and stop; only someone the rule lets through can release. If the tag already exists at that commit (a re-run after a failed publish), git reports it up to date: go on. If it exists at another commit, git refuses it: report that and stop. Never force-push or delete a tag; whether to remove a stray one is the user's call.
+
+Then record the time just before dispatching, and send the summary and the version as JSON on stdin. `version` is the exact version the user approved in Step 4 (for example `v0.2.0`), never one re-read afterwards. A single-quoted heredoc keeps the shell from running backticks or expanding `$` in the paragraph, so it reaches the workflow as approved:
 
 ```bash
 date -u +%Y-%m-%dT%H:%M:%SZ
@@ -82,7 +92,7 @@ gh run list --workflow release.yml --event workflow_dispatch --json databaseId,c
 gh run watch <run-id> --exit-status
 ```
 
-Take the run whose `createdAt` is after the recorded time: a run from before the dispatch (or from someone else) can sit in the list. If none is that recent yet, list again after a few seconds. The workflow does nothing unless it runs on `main`, and it fails without publishing when release-drafter would publish a version other than `version` (a label changed since Step 2). If the run fails, report the failure and stop: do not retry the publish unasked. After a version mismatch, go back to Step 1, and get a fresh OK before publishing.
+Take the run whose `createdAt` is after the recorded time: a run from before the dispatch (or from someone else) can sit in the list. If none is that recent yet, list again after a few seconds. The workflow does nothing unless it runs on `main`, and it fails without publishing when release-drafter would publish a version other than `version` (a label changed since Step 2), or when the tag is missing or not at `main`'s head (something merged after the push). If the run fails, report the failure and stop: do not retry the publish unasked. After a version mismatch, go back to Step 1, and get a fresh OK before publishing.
 
 ## Step 6: Verify and report
 
@@ -107,7 +117,8 @@ Offer it to the user with `AskUserQuestion`; do it only on their OK, never autom
 
 ## Red flags
 
-- Publishing, or calling the workflow, before the user's explicit OK on the version and the paragraph.
+- Publishing, pushing the tag, or calling the workflow before the user's explicit OK on the version and the paragraph.
+- Force-pushing or deleting a tag, or retrying a tag push a repository rule refused.
 - Publishing the first release of a repo with no published release (Step 0) without offering the `v0.0.0` baseline, or creating the baseline without the user's OK.
 - Sending a `version` other than the one the user approved, or reading the draft after relabeling without first re-running the drafter.
 - Publishing from a branch other than `main`, or hand-editing the release to change its version.

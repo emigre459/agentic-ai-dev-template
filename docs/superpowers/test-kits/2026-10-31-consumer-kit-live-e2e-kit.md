@@ -723,7 +723,12 @@ log.
 
 ### 5e. Publish from main with a summary
 
+The workflow publishes onto a tag a person pushed, never creates one (the `release`
+skill pushes it the same way):
+
 ```bash
+git fetch origin
+git push origin "$(git rev-parse origin/main):refs/tags/v0.1.0"
 T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 echo '{"summary": "Adds the first scratch feature, to check the release flow.", "version": "v0.1.0"}' | gh workflow run release.yml --ref main --json
 ```
