@@ -1,6 +1,6 @@
 ---
 name: clean-up-kanban
-description: Kanban hygiene + board-review playbook for the repo's GitHub Project board. Use when running a full or partial board review ("clean up the kanban", "review our issues", "is the board stale?"), when adopting orphaned issues into epics, when writing or refreshing an EPIC body, or when plan-issues / build-from-issue delegate here for the epic-body template and staleness rules. Encodes the board conventions (epic template with product outcome + lifecycle stage, three-bucket review, close-don't-delete, amendment blocks, Stage field) — originated in a production repo's 2026-07-07 full-board review.
+description: Kanban hygiene + board-review playbook for the repo's GitHub Project board. Use when running a full or partial board review ("clean up the kanban", "review our issues", "is the board stale?"), when adopting orphaned issues into epics, when writing or refreshing an EPIC body, or when plan-issues / build-from-issue delegate here for the epic-body template and staleness rules. Encodes the board conventions (epic template with product outcome + lifecycle stage, epic child cap + definition-of-done card, three-bucket review, close-don't-delete, amendment blocks, Stage field) — originated in a production repo's 2026-07-07 full-board review.
 ---
 
 # Clean Up Kanban
@@ -17,7 +17,7 @@ The board decays in four ways, and this skill is the countermeasure for each:
 | Orphans accumulate — hand-filed cards bypass the planning skills and never get a parent | Orphan-adoption sweep (§4) |
 | Duplicate efforts sprout because nobody searched before filing | Duplicate hunt (§5) |
 | Epic bodies rot into bare child lists that mislead `/build-from-issue` | Epic-body template (§1) |
-| Epics grow forever until they hit the tracker's child cap | No evergreen epics (§1a) |
+| Epics grow past what anyone can finish, and nothing marks when one is done | Child cap (§1a) + definition-of-done card (§1b) |
 
 **Announce at start:** "Using clean-up-kanban to <review the board | adopt orphans | refresh epic #N>."
 
@@ -49,6 +49,8 @@ checklist — say WHY these cards are siblings.
 What "this epic is drained" observably looks like.
 ```
 
+Every epic carries its definition-of-done card from creation, and the DoD card (§1b) is the story's last line: the card that verifies the End-state and closes the epic.
+
 Lifecycle-stage definitions (Dave, 2026-07-07):
 - **0 — POC / early build**: first customers realize value FAST; intermediate/dirty code acceptable.
 - **1 — Hardening / validation**: bugfixing, tech-debt paydown, pushing the proven POC toward GA.
@@ -64,8 +66,20 @@ Trackers cap how many children an epic can hold: GitHub allows 100 sub-issues pe
 
 - Every epic has a concrete end-state, drains, and closes. A theme that outlives any one push is expressed as a sequence of drainable epics, each naming its predecessor in `## Foundation`, not as one evergreen container.
 - When new work arrives, prefer a new epic scoped to that push (≥2 children; otherwise plan-issues' would-be-epic escape hatch) over nesting it under a long-lived broad epic, unless the new cards genuinely belong to that epic's current end-state.
-- Before nesting under an existing epic, check its child count (`gh api repos/<o>/<r>/issues/<n> --jq .sub_issues_summary.total`; a paginated `sub_issues --jq length` prints one count per page, not a total). Past ~60 children, treat it as a split signal: propose a successor epic rather than adding more.
-- In a board review (§2), flag any epic with no reachable end-state, or one past ~60 children, as AMBIGUOUS with "split or close" as the resolver.
+- **The child cap** is `max-epic-children` from `.agents/skill-config/clean-up-kanban.md` (§Config file), default 20. It counts every sub-issue, open or closed, DoD card included: the `sub_issues_summary.total` that `gh api repos/<o>/<r>/issues/<n> --jq .sub_issues_summary.total` prints (a paginated `sub_issues --jq length` prints one count per page, not a total). A configured value above the tracker's own limit (GitHub: 100) does not lift that limit.
+- Before nesting under an existing epic, check its child count. At the cap, propose a successor epic rather than adding more.
+- **Override:** only the user can let one epic past the cap, one-off. Record it as a dated line in that epic's body, `Child cap override — YYYY-MM-DD: <N> (<reason>)`, where `<N>` is that epic's new cap. With several such lines, the newest wins. An override that isn't recorded in the body doesn't count.
+- In a board review (§2), flag any epic with no reachable end-state as AMBIGUOUS with "split or close" as the resolver; §2 also checks the cap and the DoD card.
+
+## §1b The definition-of-done (DoD) card
+
+The card that verifies an epic's end-state and closes the epic, so finishing an epic is a card in the ready set (§7) rather than a chore nobody picks up.
+
+- **One per epic**, created with the epic and nested under it like any child (it counts toward the cap, §1a). Labeled `definition-of-done`; titled `[Epic DoD] <epic title without the [EPIC] prefix>` ("Epic" keeps it from reading as one card's own acceptance criteria).
+- **Acceptance is drawn from the epic's `## End-state`:** each End-state item is shown working on `main`, or a gap card is filed under the epic; then the epic is closed with a comment linking the merged PRs.
+- **Wiring** (GH-native blocked-by edges, §3): every sibling blocks the DoD card, and the DoD card blocks the epic. A child nested later is wired to block it at nesting time. GitHub doesn't enforce any of this (it neither requires the card nor stops an epic closing early); the skills keep the convention: `plan-issues` creates and wires it, `build-from-issue` proposes it once its siblings close and closes the epic from it, and the §2 review checks it.
+- **The DoD → epic edge blocks only the epic.** §7 ignores an epic's blockers that are its own sub-issues, so the edge never makes the epic's children read as not-ready.
+- **The label** comes from `.github/repo-settings/labels.json`, which repo set-up creates. A repo set up before the label existed creates it once, with the color and description listed there: `gh label create definition-of-done --color <color> --description "<description>"`. Then create the card with it: `gh issue create --title "[Epic DoD] <title>" --label definition-of-done --body-file <file>`.
 
 ## §2 The three-bucket board review
 
@@ -79,6 +93,7 @@ Non-negotiable method rules:
 
 - **Ground every verdict in the repo, not in the card.** Read AGENTS.md constraints, grep for the card's named modules/tests, check `git log` / closed issues for what already landed. A card citing a module, type or framework the repo has since deleted or replaced is prima facie stale.
 - **Scale with subagents.** For >30 issues, fan out one analysis agent per thematic cluster (~15-30 issues each), each instructed to verify claims against code and return per-issue: bucket, status (current/stale/duplicate-of/subsumed-by), action (keep/amend/merge/close/re-parent), one-line rationale, plus cluster-level epic-structure verdict + critical path. Dump all issue bodies to one JSON first (`gh api --paginate .../issues?state=open`) so agents don't re-fetch.
+- **Check epic size and DoD wiring** (§1a, §1b). Flag as AMBIGUOUS, each with its resolver: an epic over the cap with no recorded override (split into a successor epic, or the user records an override); an epic with no DoD card, or whose DoD card doesn't block the epic (create or wire it, §3); an open child that doesn't block its epic's DoD card (wire it, §3).
 - **Check phantom blockers**: any open card whose declared blocker is CLOSED gets flagged — these silently idle high-value work.
 - **Produce-before-consume check**: for each data-producing investment, name its consumer; extraction/capture work with no consuming card is a red flag either way (missing consumer card, or over-investment).
 - **Sharpen weakly-phrased cards**: any card without Why + Acceptance bullets (hand-filed ones usually) gets them added during the amendment pass.
@@ -123,7 +138,7 @@ When a user describes new work (plan-issues) or a branch implies work (build-fro
 
 The shared logic behind build-from-issue's Step 0 (propose next, session start) and Step 11b (momentum hook, PR created) — one computation, two moments. Keep the two call sites consistent with THIS section.
 
-**Ready set.** A card is READY iff: (a) open, (b) every GH-native blocker is closed, (c) its parent epic's blockers are drained OR the epic is an explicitly-parallel track (no edge between the epics). Compute from the dependencies API, never from body prose.
+**Ready set.** A card is READY iff: (a) open, (b) every GH-native blocker is closed, (c) its parent epic's blockers are drained OR the epic is an explicitly-parallel track (no edge between the epics). In (c), blockers that are the epic's own sub-issues don't count: that is the DoD card (§1b), which blocks only the epic's closing; epic-to-epic edges still count. Compute from the dependencies API, never from body prose.
 
 **In-flight classifier** (strongest signal wins; ground every verdict in the evidence):
 1. **Open PR referencing the issue** → definitely in-flight. Never propose; name the PR.
@@ -139,9 +154,19 @@ This classifier is why the **push-every-commit rule** exists (`.agents/rules/sha
 - **Ranking:** cards/epics assigned to the invoking user rank FIRST; unassigned rank second; assigned-to-someone-else are EXCLUDED from proposals (listed with the owner's name so the exclusion is auditable).
 - **Conflict handling (two tiers, matching build-from-issue Step 1g):** an ISSUE assigned to someone else is a hard STOP — surface it and proceed only on explicit resolution or a different pick. An EPIC assigned to someone else is a soft FLAG — name the track owner in one sentence and proceed unless the user redirects (cross-track help on individual cards is normal). Never silently reassign either.
 
-**Ordering within the ready set:** (1) assigned-to-invoker first, (2) Stage (0 before 1 before 2), (3) Priority (Urgent → Low), (4) epic drain order (the epic-level blocked-by chain), (5) the epic body's prose story order as the final tiebreaker. GH-native edges always outrank prose — prose refines, never overrules.
+**Ordering within the ready set:** (1) assigned-to-invoker first, (2) Stage (0 before 1 before 2), (3) Priority (Urgent → Low), (4) epic drain order (the epic-level blocked-by chain, built from epic-to-epic edges only), (5) the epic body's prose story order as the final tiebreaker. GH-native edges always outrank prose — prose refines, never overrules.
 
 **Output shape:** recommend a primary pick PER UNBLOCKED EPIC TRACK (parallel tracks are deliberate; a single global answer would keep proposing the other person's lane), plus a parallel-safe set (mutually independent ready cards suitable for concurrently-spun sessions), plus resume candidates. Every exclusion states its evidence.
+
+## Config file
+
+`.agents/skill-config/clean-up-kanban.md` (optional), one `key: value` per line:
+
+```
+max-epic-children: 20
+```
+
+`max-epic-children` is the epic child cap (§1a); without the file, the default is 20.
 
 ## Quick reference
 
@@ -151,5 +176,7 @@ This classifier is why the **push-every-commit rule** exists (`.agents/rules/sha
 | "This epic looks stale" | §1 template check → amend body or restructure children |
 | New card about to be created | §5 duplicate hunt first |
 | Unparented issues spotted | §4 sweep |
+| Epic at its child cap | Successor epic, or the user's override recorded in the epic body (§1a) |
+| Epic with no DoD card | Create and wire one (§1b) |
 | Card's blocker is closed | Flag + clear the phantom edge; the card may be top of the ready queue |
 | >10 writes queued | §3 manifest + staged executor, approval before execution |

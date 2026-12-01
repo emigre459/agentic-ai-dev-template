@@ -283,6 +283,10 @@ def test_readme_lists_every_shipped_skill(skill_md: Path) -> None:
         ),
         ("update-project-memory", (".agents/skill-config/update-project-memory.md",)),
         ("daily-update", (".agents/skill-config/daily-update.md",)),
+        (
+            "clean-up-kanban",
+            (".agents/skill-config/clean-up-kanban.md", "max-epic-children"),
+        ),
         ("upgrade-deps", ("sweep", ".github/dependabot.yml")),
     ],
 )
@@ -374,6 +378,7 @@ def test_vendored_rule_applies_to_both_skill_paths() -> None:
 CONFIG_KEYS = {
     "write-teaching-notebook": ("check-command", "open-command", "before-source"),
     "update-project-memory": ("soft-lines", "max-lines", "max-chars"),
+    "clean-up-kanban": ("max-epic-children",),
 }
 
 

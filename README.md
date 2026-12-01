@@ -194,7 +194,7 @@ Each skill reads `.agents/skill-config/<skill>.md` when the repo has one (see
 |---|---|---|
 | `build-from-issue` | Issue to merge-ready PR: brainstorm, spec and plan, TDD, E2E, acceptance audit, PR, follow-up | Branch pattern in its skill-config |
 | `plan-issues` | Decompose an idea or epic into issue cards on the board | — |
-| `clean-up-kanban` | Board review, epic template and hygiene rules | — |
+| `clean-up-kanban` | Board review, epic template and hygiene rules, epic child cap and definition-of-done card | `max-epic-children` (epic child cap) in `.agents/skill-config/clean-up-kanban.md` |
 | `resolve-pr-concerns` | Drive an open PR to merge-ready: reviewer rounds, CI, human reviews | `.github/pr-reviewer.json`; `.github/docs-only-paths.json` and `.github/skills-update-lane.json` (opt-in) |
 | `pr-check` | `make pr_check` under the single-flight lock | — |
 | `run-tests` | `make tests`, the fast iteration target | — |

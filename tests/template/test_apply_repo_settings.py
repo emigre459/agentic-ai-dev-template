@@ -39,7 +39,13 @@ def test_load_desired_reads_all_files() -> None:
         ]
         == "enabled"
     )
-    assert [label["name"] for label in desired.labels] == ["patch", "minor", "major", "EPIC", "definition-of-done"]
+    assert [label["name"] for label in desired.labels] == [
+        "patch",
+        "minor",
+        "major",
+        "EPIC",
+        "definition-of-done",
+    ]
 
 
 def test_current_rulesets_fetches_full_detail_for_main_only() -> None:
@@ -804,13 +810,25 @@ def test_bootstrap_phase_includes_labels() -> None:
     assert (
         main(["--repo", "acme/repo", "--phase", "bootstrap", "--yes"], runner=gh) == 0
     )
-    assert [w[2]["name"] for w in gh.label_writes] == ["patch", "minor", "major", "EPIC", "definition-of-done"]
+    assert [w[2]["name"] for w in gh.label_writes] == [
+        "patch",
+        "minor",
+        "major",
+        "EPIC",
+        "definition-of-done",
+    ]
 
 
 def test_final_phase_includes_labels() -> None:
     gh = _FakeGh(_repo("Organization", "public"), labels=[])
     assert main(["--repo", "acme/repo", "--yes"], runner=gh) == 0
-    assert [w[2]["name"] for w in gh.label_writes] == ["patch", "minor", "major", "EPIC", "definition-of-done"]
+    assert [w[2]["name"] for w in gh.label_writes] == [
+        "patch",
+        "minor",
+        "major",
+        "EPIC",
+        "definition-of-done",
+    ]
 
 
 def test_apply_creates_labels_via_gh() -> None:
