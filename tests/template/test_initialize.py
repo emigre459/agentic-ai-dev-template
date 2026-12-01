@@ -51,6 +51,9 @@ def test_initialize_python_promotes_and_prunes(template_tree: Path) -> None:
     assert not (template_tree / "scripts" / "preflight_init.py").exists()
     assert not (template_tree / "scripts" / "check_skills_installable.py").exists()
     assert not (template_tree / "tests" / "template").exists()
+    # the template's own release config (its release-scope check) is not a
+    # new repo's: removed, and the folder too once nothing else is in it
+    assert not (template_tree / ".agents" / "skill-config").exists()
     # AGENTS.md collapsed + filled
     agents = (template_tree / "AGENTS.md").read_text()
     assert "acme-svc" in agents

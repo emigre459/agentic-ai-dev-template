@@ -708,29 +708,38 @@ def test_runbook_calls_the_actions_remotely_as_consumers_do() -> None:
 # --- a template release must change a skill consumers install ------------------
 #
 # Consumer repos' nightly skills update moves every pinned skill to the template's
-# newest release and auto-merges it, whether or not a skill changed. So in the
-# template repo the release skill shows which skills changed since the last
-# published release, and recommends not releasing when none did.
+# newest release and auto-merges it, whether or not a skill changed. So the
+# template repo's release config lists the skills changed since the last
+# published release, and recommends not releasing when none did. That is this
+# repo's concern, not a consumer's: it lives in .agents/skill-config/release.md,
+# which `make init` deletes and `npx skills` never copies, never in the skill.
+
+_RELEASE_CONFIG = _REPO / ".agents" / "skill-config" / "release.md"
 
 
-def test_release_skill_shows_the_changed_skills_in_the_template() -> None:
+def test_the_shipped_release_skill_has_no_template_release_check() -> None:
     text = _skill_text("release")
-    step2 = text.split("## Step 2")[1].split("## Step 3")[0]
-    assert "scripts/init_template.py" in step2  # template repo only
-    assert "git fetch origin --tags" in step2
+    assert "-- .agents/skills/" not in text
+    assert "recommend not releasing" not in text
+    assert "changes no skill" not in text
+
+
+def test_the_template_release_config_shows_the_changed_skills() -> None:
+    config = _RELEASE_CONFIG.read_text()
+    assert "git fetch origin --tags" in config
     assert "git diff --stat <last published tag> origin/main -- .agents/skills/" in (
-        step2
+        config
     )
     # No changed skill: recommend not releasing; go on only by the user's choice.
-    assert "recommend not releasing" in step2
-    assert "chooses to release anyway" in step2
-    step4 = text.split("## Step 4")[1].split("## Step 5")[0]
-    assert "changed skills" in step4
-    red_flags = text.split("## Red flags", 1)[1]
-    assert "changes no skill" in red_flags
+    assert "recommend not releasing" in config
+    assert "chooses to release anyway" in config
+    assert "Step 4" in config and "changed skills" in config
+    assert "make init" in config  # says why consumers never see it
 
 
 def test_readme_says_a_template_release_should_change_a_skill() -> None:
     readme = " ".join(_readme().split())
     release = readme.split("## Cutting a release", 1)[1].split("## Prerequisites")[0]
     assert "changes no skill" in release
+    assert "`.agents/skill-config/release.md`" in release
+    assert "`make init` deletes that file" in release

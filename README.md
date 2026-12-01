@@ -617,9 +617,11 @@ PR merged so far.
 
 **In this template**, a release is what consumer repos install: their nightly skills
 update moves every pinned skill to the newest release, whether or not a skill changed.
-So the `release` skill lists the skills changed since the last published release, and
-when a release changes no skill, it recommends not releasing and leaves the draft to
-collect PRs; you can still release anyway. A release also has a follow-up: the `release` skill offers to
+So this repo's `.agents/skill-config/release.md` has the `release` skill list the
+skills changed since the last published release, and when a release changes no skill,
+recommend not releasing and leave the draft to collect PRs; you can still release
+anyway. `make init` deletes that file, so a repo made from the template doesn't
+inherit it. A release also has a follow-up: the `release` skill offers to
 open a PR on a `release-pin-vX.Y.Z` branch that runs `make skills_lock TAG=vX.Y.Z`,
 recording the tag and hashes in `.github/template-skills-lock.json`. Repos made from
 the template start from that tag, with that file as their `skills-lock.json`. Merge it

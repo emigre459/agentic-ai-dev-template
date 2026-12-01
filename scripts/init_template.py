@@ -935,6 +935,9 @@ def _collapse_template(
         root / "scripts" / "preflight_init.py",
         root / "scripts" / "check_skills_installable.py",
         root / "tests" / "template",
+        # The template repo's own release notes (hold a release that changes no
+        # skill): about publishing the skills, not about a new repo's releases.
+        root / ".agents" / "skill-config" / "release.md",
     ]
     if stack == "react":
         to_remove += [
@@ -948,9 +951,9 @@ def _collapse_template(
             shutil.rmtree(p)
         elif p.exists():
             p.unlink()
-    tests_dir = root / "tests"
-    if tests_dir.is_dir() and not any(tests_dir.iterdir()):
-        tests_dir.rmdir()
+    for parent in (root / "tests", root / ".agents" / "skill-config"):
+        if parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
 
 
 def main(argv: list[str] | None = None) -> int:
