@@ -58,12 +58,21 @@ def test_cap_is_configurable_with_default_20() -> None:
 def test_cap_does_not_lift_the_tracker_limit() -> None:
     cap = _section("§1a")
     assert "100" in cap and "does not lift" in cap
+    # GitHub takes at most 50 blockers per issue, so the DoD card's wiring
+    # (every sibling blocks it) caps an epic at 51 children.
+    assert "50 blockers" in cap and "acts as 51" in cap
+
+
+def test_dod_card_is_created_even_at_the_cap() -> None:
+    cap = _section("§1a")
+    assert "A missing DoD card is created even at the cap" in cap
 
 
 def test_override_is_a_dated_line_in_the_epic_body() -> None:
     cap = _section("§1a")
     assert "`Child cap override — YYYY-MM-DD: <N> (<reason>)`" in cap
-    assert "newest" in cap
+    assert "newest by the date in the line" in cap
+    assert "hyphen" in cap
 
 
 def test_dod_card_is_defined() -> None:
@@ -89,14 +98,14 @@ def test_epic_story_ends_with_the_dod_card() -> None:
 def test_ready_set_ignores_an_epics_own_children_as_blockers() -> None:
     ready = _section("§7")
     assert "own sub-issues" in ready
+    assert "`parent_issue_url`" in ready, "name how to tell a blocker is a child"
     assert "epic-to-epic edges still count" in ready
 
 
 def test_board_review_flags_cap_and_dod_wiring() -> None:
     review = _section("§2")
     for needle in (
-        "over the cap",
-        "no recorded override",
+        "over its cap (the configured cap, or its newest recorded override)",
         "no DoD card",
         "doesn't block the epic",
         "doesn't block its epic's DoD card",

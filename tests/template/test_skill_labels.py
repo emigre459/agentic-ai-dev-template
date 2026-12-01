@@ -3,8 +3,9 @@
 `make apply_repo_settings_bootstrap` creates the labels in
 ``.github/repo-settings/labels.json``. A skill that applies a label the list lacks
 fails in a fresh repo (`gh issue create --label X` refuses an unknown label), so
-the list must cover every label the skills name in a ``--label`` or
-``--add-label`` flag.
+the list must cover every label the skills name in a ``--label`` /
+``--add-label`` flag (one name or a comma list) or in the REST form
+``labels[]=<name>``. Placeholders such as ``<name>`` are skipped.
 """
 
 from __future__ import annotations
@@ -18,7 +19,10 @@ SKILLS_DIR = REPO_ROOT / ".agents" / "skills"
 LABELS_JSON = REPO_ROOT / ".github" / "repo-settings" / "labels.json"
 
 # A placeholder such as `--label <name>` starts with `<`, so it never matches.
-_LABEL_FLAG = re.compile(r"--(?:add-)?label[ =]+[\"']?([A-Za-z][\w-]*)")
+_NAME = r"[A-Za-z][\w-]*"
+_LABEL_FLAG = re.compile(
+    rf"--(?:add-)?label[ =]+[\"']?({_NAME}(?:,{_NAME})*)|labels\[\]=({_NAME})"
+)
 
 
 def skill_labels(text: str) -> set[str]:
@@ -34,12 +38,22 @@ def skill_labels(text: str) -> set[str]:
     set[str]
         The literal label names (placeholders excluded).
     """
-    return set(_LABEL_FLAG.findall(text))
+    names: set[str] = set()
+    for flag_list, rest_name in _LABEL_FLAG.findall(text):
+        names.update(filter(None, flag_list.split(",")))
+        if rest_name:
+            names.add(rest_name)
+    return names
 
 
 def test_skill_label_scan_skips_placeholders() -> None:
     text = "gh issue create --label <name> --add-label EPIC --label=minor"
     assert skill_labels(text) == {"EPIC", "minor"}
+
+
+def test_skill_label_scan_reads_comma_lists_and_the_rest_form() -> None:
+    text = "--label a,b-c -f 'labels[]=d' -f labels[]=<x>"
+    assert skill_labels(text) == {"a", "b-c", "d"}
 
 
 def test_every_label_a_skill_applies_is_a_setup_label() -> None:

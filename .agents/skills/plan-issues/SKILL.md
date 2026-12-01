@@ -368,7 +368,7 @@ Some environments — e.g. a sandboxed or cloud harness whose GitHub proxy forwa
 | Labels | `gh label list …` | `gh api repos/<o>/<r>/labels --paginate --jq 'map({name,description,color})'` |
 | Open epics / related issues | `gh issue list --label EPIC …` / `--search` | `gh api 'repos/<o>/<r>/issues?labels=EPIC&state=open&per_page=100'`; for keyword matching pull `issues?state=open&per_page=100&page=N` and filter with `jq` locally. The REST issues list also returns pull requests — drop items that have a `pull_request` key |
 | Read an issue | `gh issue view <n>` | `gh api repos/<o>/<r>/issues/<n>` (`--jq .body`, `.id`, `.labels`) |
-| Create issue / epic | `gh issue create …` | `gh api -X POST repos/<o>/<r>/issues -f title=… -F body=@file.md -f 'labels[]=a' -f 'labels[]=b'` — the response carries `number`, `id`, `html_url` |
+| Create issue / epic | `gh issue create …` | `gh api -X POST repos/<o>/<r>/issues -f title=… -F body=@file.md -f 'labels[]=<l1>' -f 'labels[]=<l2>'` — the response carries `number`, `id`, `html_url` |
 | Edit body / retitle / add label | `gh issue edit …` | `gh api -X PATCH repos/<o>/<r>/issues/<n> -F body=@file.md [-f title=…]`; labels: `gh api -X POST repos/<o>/<r>/issues/<n>/labels -f 'labels[]=EPIC'` |
 | Comment | `gh issue comment <n> --body …` | `gh api -X POST repos/<o>/<r>/issues/<n>/comments -F body=@file.md` |
 | Close | `gh issue close <n>` | `gh api -X PATCH repos/<o>/<r>/issues/<n> -f state=closed -f state_reason=completed` (or `not_planned`) |
