@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use when cutting a release of this repo — publishing the version that release-drafter has drafted from the merged PRs. Triggers on /release, "cut a release", "release", "publish a version", "ship a release", "tag a release". Shows the drafted version and its merged PRs, drafts a one-paragraph summary, publishes through the `release.yml` workflow only on the user's explicit OK, and in the template repo offers the re-pin PR.
+description: Use when cutting a release of this repo — publishing the version that release-drafter has drafted from the merged PRs. Triggers on /release, "cut a release", "release", "publish a version", "ship a release", "tag a release". Shows the drafted version and its merged PRs, drafts a one-paragraph summary, and only on the user's explicit OK pushes the tag at `main`'s head and publishes onto it through the `release.yml` workflow, and in the template repo offers the re-pin PR.
 allowed-tools: Bash AskUserQuestion Read
 ---
 
@@ -79,7 +79,19 @@ git rev-parse origin/main
 git push origin "$(git rev-parse origin/main):refs/tags/<approved vX.Y.Z>"
 ```
 
-If the push is refused by a repository rule, the user may not create release tags in this repo: report the message and stop; only someone the rule lets through can release. If the tag already exists at that commit (a re-run after a failed publish), git reports it up to date: go on. If it exists at another commit, git refuses it: report that and stop. Never force-push or delete a tag; whether to remove a stray one is the user's call.
+If the push is refused by a repository rule, the user may not create release tags in this repo: report the message and stop; only someone the rule lets through can release. If the tag already exists at that commit (a re-run after a failed publish), git reports it up to date: go on. If it exists at another commit, git refuses it: that is a **stale tag** (below). Never force-push a tag.
+
+Just before dispatching, check `main` has not moved since the push: the first SHA must still equal the commit you tagged. If it moved, the tag is stale (below); do not dispatch.
+
+```bash
+git ls-remote origin refs/heads/main
+```
+
+**A stale tag** (left at a commit that is no longer `main`'s head, by a merge after the push) blocks every retry of this version, and nothing was published. Tell the user, and offer to remove it; only on their explicit OK run the command below (under a tag ruleset only a repo admin can, so a refusal goes back to the user). The draft has changed since (it lists the newly merged PRs), so then go back to Step 1, re-read the draft, and get a fresh OK before tagging again:
+
+```bash
+git push origin :refs/tags/<vX.Y.Z>
+```
 
 Then record the time just before dispatching, and send the summary and the version as JSON on stdin. `version` is the exact version the user approved in Step 4 (for example `v0.2.0`), never one re-read afterwards. A single-quoted heredoc keeps the shell from running backticks or expanding `$` in the paragraph, so it reaches the workflow as approved:
 
@@ -92,7 +104,7 @@ gh run list --workflow release.yml --event workflow_dispatch --json databaseId,c
 gh run watch <run-id> --exit-status
 ```
 
-Take the run whose `createdAt` is after the recorded time: a run from before the dispatch (or from someone else) can sit in the list. If none is that recent yet, list again after a few seconds. The workflow does nothing unless it runs on `main`, and it fails without publishing when release-drafter would publish a version other than `version` (a label changed since Step 2), or when the tag is missing or not at `main`'s head (something merged after the push). If the run fails, report the failure and stop: do not retry the publish unasked. After a version mismatch, go back to Step 1, and get a fresh OK before publishing.
+Take the run whose `createdAt` is after the recorded time: a run from before the dispatch (or from someone else) can sit in the list. If none is that recent yet, list again after a few seconds. The workflow does nothing unless it runs on `main`, and it fails without publishing when release-drafter would publish a version other than `version` (a label changed since Step 2), or when the tag is missing or not at `main`'s head (something merged after the push). If the run fails, report the failure and stop: do not retry the publish unasked. After a version mismatch, go back to Step 1, and get a fresh OK before publishing. After a tag not at `main`'s head, handle the stale tag as above.
 
 ## Step 6: Verify and report
 
@@ -118,7 +130,8 @@ Offer it to the user with `AskUserQuestion`; do it only on their OK, never autom
 ## Red flags
 
 - Publishing, pushing the tag, or calling the workflow before the user's explicit OK on the version and the paragraph.
-- Force-pushing or deleting a tag, or retrying a tag push a repository rule refused.
+- Force-pushing a tag, or deleting one without the user's explicit OK, or retrying a tag push a repository rule refused.
+- Dispatching the workflow without first checking `main` is still at the tagged commit.
 - Publishing the first release of a repo with no published release (Step 0) without offering the `v0.0.0` baseline, or creating the baseline without the user's OK.
 - Sending a `version` other than the one the user approved, or reading the draft after relabeling without first re-running the drafter.
 - Publishing from a branch other than `main`, or hand-editing the release to change its version.

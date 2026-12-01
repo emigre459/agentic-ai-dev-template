@@ -588,15 +588,20 @@ then does it push the tag (`vX.Y.Z`) at `main`'s head under your login, and run 
 still resolves the `version` you approved (for example `v0.2.0`) and that the tag is
 already at `main`'s head, and fails without publishing if not, say because a label
 changed since. Then it publishes the draft onto that tag with the summary on top. You
-can do both by hand without the skill: `git push origin "$(git rev-parse
-origin/main):refs/tags/vX.Y.Z"`, then run the workflow with the same inputs. Keep `$`
-out of the summary: release-drafter substitutes `$VARIABLES` in it.
+can do both by hand without the skill, pushing the tag with
+
+```bash
+git fetch origin && git push origin "$(git rev-parse origin/main):refs/tags/vX.Y.Z"
+```
+
+then running the workflow with the same inputs. Keep `$` out of the summary:
+release-drafter substitutes `$VARIABLES` in it.
 
 The workflow never creates the tag, so you can make releases yours alone: a tag
 ruleset on `refs/tags/v*` that restricts creations, updates and deletions to repository
 admins stops anyone else from pushing a release tag, with GitHub's rule-violation
 message. (A workflow can't be let through such a rule in a personally owned repo,
-which is why the tag is pushed by a person.) This template's own repo has one.
+which is why the tag is pushed by a person.)
 
 The skill never publishes without your explicit OK for that release, and never merges
 anything.

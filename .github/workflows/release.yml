@@ -70,18 +70,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          main_sha="$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)"
+          if ! main_sha="$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)"; then
+            echo "::error::Could not read main's head from the GitHub API. Nothing was published."
+            exit 1
+          fi
           if ! tag_ref="$(gh api "repos/${REPO}/git/ref/tags/${APPROVED_VERSION}" --jq '.object.type + " " + .object.sha')"; then
-            echo "::error::Tag ${APPROVED_VERSION} is not on GitHub. The release skill pushes it at main's head before running this workflow. Nothing was published."
+            echo "::error::Could not read tag ${APPROVED_VERSION} (missing, or the API call failed). The release skill pushes it at main's head before running this workflow. Nothing was published."
             exit 1
           fi
           tag_type="${tag_ref%% *}"
           tag_sha="${tag_ref#* }"
           if [ "${tag_type}" = "tag" ]; then
-            tag_sha="$(gh api "repos/${REPO}/git/tags/${tag_sha}" --jq .object.sha)"
+            if ! tag_sha="$(gh api "repos/${REPO}/git/tags/${tag_sha}" --jq .object.sha)"; then
+              echo "::error::Could not read the commit annotated tag ${APPROVED_VERSION} points at. Nothing was published."
+              exit 1
+            fi
           fi
           if [ "${tag_sha}" != "${main_sha}" ]; then
-            echo "::error::Tag ${APPROVED_VERSION} points at ${tag_sha}, but main is at ${main_sha}. Nothing was published: the release would not match its notes."
+            echo "::error::Tag ${APPROVED_VERSION} points at ${tag_sha}, but main is at ${main_sha}. Nothing was published: the release would not match its notes. A repo admin removes the stale tag with 'git push origin :refs/tags/${APPROVED_VERSION}', then the release starts again from the draft."
             exit 1
           fi
           echo "Tag ${APPROVED_VERSION} is at main's head (${main_sha})."

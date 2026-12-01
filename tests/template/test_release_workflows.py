@@ -10,6 +10,7 @@ hand through ``release.yml``. The semver bump is read from a PR label
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess  # nosec B404 -- fixed argv, in-repo git, no shell
 from pathlib import Path
 from typing import Any
@@ -265,13 +266,20 @@ def test_the_tag_check_reads_its_inputs_only_through_env() -> None:
 
 
 _FAKE_GH = """#!/bin/bash
-# Stands in for `gh api <path> --jq <expr>`: prints what the jq would print.
+# Stands in for `gh api <path> --jq <expr>`: answers with the raw API JSON and
+# runs the step's own jq expression on it, as gh does.
+answer() { printf '%s' "$1" | jq -r "$5"; }  # $2..$5: api <path> --jq <expr>
+not_found() { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 case "$2" in
-  */git/ref/heads/main) echo "$FAKE_MAIN" ;;
+  */git/ref/heads/main)
+    [ -n "${FAKE_MAIN:-}" ] || not_found
+    answer "{\\"object\\":{\\"type\\":\\"commit\\",\\"sha\\":\\"$FAKE_MAIN\\"}}" "$@" ;;
   */git/ref/tags/*)
-    if [ -z "${FAKE_TAG:-}" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
-    echo "$FAKE_TAG" ;;
-  */git/tags/*) echo "$FAKE_TAG_TARGET" ;;
+    [ -n "${FAKE_TAG:-}" ] || not_found
+    answer "{\\"object\\":{\\"type\\":\\"${FAKE_TAG% *}\\",\\"sha\\":\\"${FAKE_TAG#* }\\"}}" "$@" ;;
+  */git/tags/*)
+    [ -n "${FAKE_TAG_TARGET:-}" ] || not_found
+    answer "{\\"object\\":{\\"type\\":\\"commit\\",\\"sha\\":\\"$FAKE_TAG_TARGET\\"}}" "$@" ;;
   *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 """
@@ -281,8 +289,11 @@ _OTHER = "b" * 40
 
 
 def _run_tag_check(
-    tmp_path: Path, tag: str, tag_target: str = ""
+    tmp_path: Path, tag: str, tag_target: str = "", main: str = _MAIN
 ) -> subprocess.CompletedProcess[str]:
+    jq = shutil.which("jq")
+    if jq is None:
+        pytest.skip("the fake gh runs the step's own jq expressions")
     fake = tmp_path / "gh"
     fake.write_text(_FAKE_GH)
     fake.chmod(0o755)
@@ -292,11 +303,11 @@ def _run_tag_check(
         text=True,
         check=False,
         env={
-            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "PATH": f"{tmp_path}:{Path(jq).parent}:/usr/bin:/bin",
             "APPROVED_VERSION": "v0.2.0",
             "REPO": "owner/repo",
             "GH_TOKEN": "x",
-            "FAKE_MAIN": _MAIN,
+            "FAKE_MAIN": main,
             "FAKE_TAG": tag,
             "FAKE_TAG_TARGET": tag_target,
         },
@@ -322,7 +333,26 @@ def test_tag_check_fails_without_publishing_when_the_tag_is_missing(
     assert result.returncode == 1
     assert "::error::" in result.stdout
     assert "v0.2.0" in result.stdout
+    assert "missing, or the API call failed" in result.stdout
     assert "release skill" in result.stdout
+    assert "Nothing was published" in result.stdout
+
+
+def test_tag_check_fails_without_publishing_when_main_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    result = _run_tag_check(tmp_path, f"commit {_MAIN}", main="")
+    assert result.returncode == 1
+    assert "::error::" in result.stdout
+    assert "Nothing was published" in result.stdout
+
+
+def test_tag_check_fails_without_publishing_when_an_annotated_tag_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    result = _run_tag_check(tmp_path, f"tag {'c' * 40}", tag_target="")
+    assert result.returncode == 1
+    assert "::error::" in result.stdout
     assert "Nothing was published" in result.stdout
 
 
@@ -339,6 +369,8 @@ def test_tag_check_fails_without_publishing_when_the_tag_is_not_at_main(
     assert "::error::" in result.stdout
     assert _OTHER in result.stdout and _MAIN in result.stdout
     assert "Nothing was published" in result.stdout
+    # A tag left at an old commit blocks every retry: the message says how out.
+    assert "git push origin :refs/tags/v0.2.0" in result.stdout
 
 
 def _skill_text(name: str) -> str:
@@ -354,9 +386,19 @@ def test_release_skill_pushes_the_tag_before_publishing() -> None:
     assert "git fetch origin" in step5
     # A rejected push is a rule saying this user may not release: stop, never force.
     assert "--force" not in step5 and " -f " not in step5
+    # main must not have moved between the push and the dispatch.
+    ls_remote = "git ls-remote origin refs/heads/main"
+    assert step5.index(push) < step5.index(ls_remote)
+    assert step5.index(ls_remote) < step5.index("gh workflow run release.yml")
+    # A tag stuck at an old commit has a way out, on the user's explicit OK, and
+    # the draft has changed since, so the release goes back for a fresh OK.
+    assert "git push origin :refs/tags/" in step5
+    assert "fresh OK" in step5
     red_flags = text.split("## Red flags", 1)[1]
-    assert "Force-pushing or deleting a tag" in red_flags
+    assert "Force-pushing a tag, or deleting one without the user's" in red_flags
     assert "before the user's explicit OK" in red_flags
+    description = text.split("---", 2)[1]
+    assert "pushes the tag" in description
 
 
 def test_build_from_issue_mentions_release_check() -> None:
@@ -507,9 +549,14 @@ def test_readme_release_mentions_version_input_and_redraft() -> None:
     assert "without publishing" in release
     # The tag is pushed by a person before the workflow runs; the workflow never
     # creates it, so a tag ruleset can keep releases to admins.
-    assert ':refs/tags/vX.Y.Z"' in release
+    assert (
+        'git fetch origin && git push origin "$(git rev-parse origin/main):refs/tags/vX.Y.Z"'
+        in release
+    )
     assert "and creates the tag" not in release
     assert "refs/tags/v*" in release
+    # Only state what is true of every repo: no claim about this repo's live rules.
+    assert "This template's own repo has one" not in release
     assert "gh workflow run release-drafter.yml --ref main" in release
 
 
