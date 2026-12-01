@@ -31,7 +31,7 @@ digraph build_from_issue {
     "Target issue known?" [shape=diamond];
     "1. Fetch issue" [shape=box];
     "DoD card?" [shape=diamond];
-    "DoD path: verify End-state, close or file gaps\n(references/definition-of-done.md)" [shape=box];
+    "DoD path: verify End-state, close or file gaps,\nthen propose next (references/definition-of-done.md)" [shape=box];
     "1a. Branch-name gate\n(repo branch pattern; rename a fresh\nlauncher-named workspace in place)" [shape=box];
     "1b. Issue matches current branch?" [shape=diamond];
     "1c. Mismatch gate (AskUserQuestion):\nworktree off main + link, or this branch?" [shape=diamond];
@@ -65,8 +65,8 @@ digraph build_from_issue {
     "Target issue known?" -> "0. Propose next\n(no-target mode: ready set + in-flight + assignees)" [label="no"];
     "0. Propose next\n(no-target mode: ready set + in-flight + assignees)" -> "1. Fetch issue" [label="user picks"];
     "1. Fetch issue" -> "DoD card?";
-    "DoD card?" -> "DoD path: verify End-state, close or file gaps\n(references/definition-of-done.md)" [label="yes (labeled definition-of-done)"];
-    "DoD path: verify End-state, close or file gaps\n(references/definition-of-done.md)" -> "Done";
+    "DoD card?" -> "DoD path: verify End-state, close or file gaps,\nthen propose next (references/definition-of-done.md)" [label="yes (labeled definition-of-done)"];
+    "DoD path: verify End-state, close or file gaps,\nthen propose next (references/definition-of-done.md)" -> "Done";
     "DoD card?" -> "1a. Branch-name gate\n(repo branch pattern; rename a fresh\nlauncher-named workspace in place)" [label="no"];
     "1a. Branch-name gate\n(repo branch pattern; rename a fresh\nlauncher-named workspace in place)" -> "1b. Issue matches current branch?";
     "1b. Issue matches current branch?" -> "1f. Parent-epic context + repo-staleness gate" [label="yes"];

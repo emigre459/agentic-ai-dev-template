@@ -16,17 +16,23 @@ the rule for any card `build-from-issue` files under an epic (the last section).
 
 The target issue (Step 1) carries the `definition-of-done` label.
 
-- **Skipped:** Steps 1a–1e (nothing is committed, so no branch is created, renamed or
-  linked; leave the current branch as it is), 2b, 3–6, 9, 11 and 12. A DoD card gets
-  no PR.
-- **Run:** Step 1f (the epic is the whole subject: read it, its amendments and its
-  children), Step 1g (claim the card and the epic; with no branch, the assignee is the
-  only sign the card is taken), and a short Step 2 read-back that lists the End-state
-  items you will check.
-- **Not ready yet:** if a sibling is still open (any open GH-native blocker of the DoD
-  card), stop before verifying. List the open siblings and offer them as picks
-  instead (Step 0's ranking); verify only if the user says to check early anyway, and
-  then close nothing.
+- **Skipped:** Steps 1a–1e, 2b, 3–6, 7, 8, 9, 11 and 12. Nothing is committed, so no
+  branch is created, renamed or linked (leave the current branch as it is), and a DoD
+  card gets no PR. The End-state check and the user's OK below replace Steps 7 and 8.
+- **Not ready yet** (check first, before claiming anything): the DoD card is ready
+  only when every other sub-issue of its epic is closed. Check both the DoD card's
+  open GH-native blockers and the epic's open sub-issues
+  (`gh api repos/<owner>/<repo>/issues/<epic>/sub_issues --paginate`), since a child
+  nested by hand may not be wired to block the DoD card. If any is still open, stop:
+  list them, offer them as picks instead (Step 0's ranking), and offer to wire any
+  open child that is not wired yet (the filing rule below, steps 2–3). Verify only if
+  the user says to check early anyway, and then close nothing.
+- **Run:** Step 1f items 1–2 only (find and read the epic, its amendments and its
+  children: the epic is the whole subject). Skip its items 3–4: closed blockers and a
+  reached End-state are what a DoD card expects to find, not staleness, and the check
+  below replaces that gate. Then Step 1g (claim the card and the epic; with no branch,
+  the assignee is the only sign the card is taken), and a short Step 2 read-back that
+  lists the End-state items you will check.
 
 ## Verify the End-state
 
@@ -40,7 +46,9 @@ The target issue (Step 1) carries the `definition-of-done` label.
 3. Present a table, one row per item: the item quoted, `✅ shown on main` or
    `❌ gap`, and evidence a reviewer can follow (`file:line`, PR number, test name).
 4. An item only the user can prove live (a deploy, credentials, a paid service) gets
-   the Step 7b handoff: exact steps, what passing looks like. Wait for the result.
+   a handoff like Step 7b's, given in chat only: exact steps and what passing looks
+   like; nothing is committed (no kit file, notebook or `explain-diff-merge-review`).
+   Wait for the result; a failed live check becomes a `❌ gap` row.
 
 ## Everything shown
 
@@ -68,17 +76,21 @@ later merge can break an item that passed before.
 Gap cards follow the epic child cap like any child (`clean-up-kanban` §1a), so an
 epic at its cap can't take them. Give the user both ways out, with a recommendation:
 
-- **One gap card:** recommend a one-off override of +1, recorded in the epic body as
-  `Child cap override — YYYY-MM-DD: <N> (<reason>)`, and keep the gap under this
-  epic. A successor epic would have a single card, which `plan-issues`' would-be-epic
-  rule refuses to create.
+- **One gap card:** a one-off override of +1, recorded in the epic body as
+  `Child cap override — YYYY-MM-DD: <N> (<reason>)`, keeping the gap under this epic.
+  A successor epic isn't offered: it would have a single card, which `plan-issues`'
+  would-be-epic rule refuses to create. The override works only below GitHub's
+  ceiling of 51 children (§1a); an epic already at 51 can't take the gap card, so stop
+  and tell the user.
 - **two or more gap cards:** recommend a successor epic (next section); the override
   stays on offer.
 
 ## Successor epic
 
-Used when the epic is at its cap (above), or when the user decides the remaining
-End-state belongs to a later push.
+Used for two or more gap cards, when the epic is at its cap (above) or the user
+decides the remaining End-state belongs to a later push. With one gap card the gap
+stays under this epic (with the override above when at the cap): a one-card successor
+epic is refused by the would-be-epic rule.
 
 1. Create the successor epic and its gap cards through `/plan-issues`: its
    `## Foundation` names this epic, and it gets its own DoD card.
@@ -111,7 +123,10 @@ item 3's follow-on cards and re-homes, and the gap cards above.
    `plan-issues` Phase 2 DoD lookup prints its number and database ID).
 3. **Wire** each new or re-homed card to block it, as `plan-issues` Phase 5 "DoD
    edges" does (dependent = the DoD card, blocker = the card's database ID), and read
-   each edge back.
+   each edge back. A re-homed card first drops its edge to the old epic's DoD card,
+   or that card stays blocked by work that is no longer its epic's:
+   `gh api -X DELETE repos/<owner>/<repo>/issues/<old-dod>/dependencies/blocked_by/<card-db-id>`
+   (unlinking, not deleting an issue).
 4. **No open DoD card:** offer to create one (`clean-up-kanban` §1b) and create it
    only with the user's OK. It is blocked by every open sibling, and the DoD → epic
    edge is wired only if that edge is missing (GitHub refuses a duplicate).

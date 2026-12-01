@@ -74,8 +74,32 @@ def test_reference_exists_with_sections(heading: str) -> None:
 
 def test_dod_path_skips_build_steps() -> None:
     applies = _ref("When it applies")
-    for needle in ("`definition-of-done`", "1a–1e", "no PR", "1f", "1g"):
+    for needle in (
+        "`definition-of-done`",
+        "1a–1e, 2b, 3–6, 7, 8, 9, 11 and 12",
+        "no PR",
+        "1f",
+        "1g",
+    ):
         assert needle in applies, needle
+
+
+def test_dod_skips_the_staleness_gate() -> None:
+    """Closed blockers and a reached End-state are a DoD card's success case."""
+    applies = _ref("When it applies")
+    assert "items 1–2" in applies
+    assert "not staleness" in applies
+
+
+def test_readiness_counts_unwired_children() -> None:
+    applies = _ref("When it applies")
+    assert "open sub-issue" in applies
+    assert "not wired" in applies
+
+
+def test_readiness_is_checked_before_claiming() -> None:
+    applies = _ref("When it applies")
+    assert applies.index("Not ready yet") < applies.index("Step 1g")
 
 
 def test_not_ready_dod_card_stops() -> None:
@@ -88,6 +112,13 @@ def test_verify_uses_end_state_on_main() -> None:
     verify = _ref("Verify the End-state")
     for needle in ("`## End-state`", "origin/main", "Step 7b"):
         assert needle in verify, needle
+
+
+def test_live_items_stay_in_chat() -> None:
+    verify = _ref("Verify the End-state")
+    assert "in chat" in verify
+    assert "nothing is committed" in verify
+    assert "`❌ gap` row" in verify
 
 
 def test_closing_needs_user_ok() -> None:
@@ -109,7 +140,7 @@ def test_rerun_checks_whole_end_state() -> None:
 
 def test_at_cap_one_vs_many() -> None:
     at_cap = _ref("At the cap")
-    for needle in ("+1", "would-be-epic", "two or more", "successor epic"):
+    for needle in ("+1", "would-be-epic", "two or more", "successor epic", "51"):
         assert needle in at_cap, needle
 
 
@@ -122,12 +153,14 @@ def test_successor_epic_wiring() -> None:
         "amendment",
     ):
         assert needle in successor, needle
+    assert "two or more gap cards" in successor, "a one-card successor is refused"
 
 
 def test_after_dod_run_proposes_next() -> None:
     after = _ref("After")
     assert "Step 11b" in after
     assert "item 1" in after
+    assert "not as-if-merged" in after
 
 
 def test_filing_rule() -> None:
@@ -139,8 +172,15 @@ def test_filing_rule() -> None:
         "sub_issues_summary.total",
         "Phase 5",
         "`definition-of-done`",
+        "dependent = the DoD card",
     ):
         assert needle in rule, needle
+
+
+def test_rehome_drops_the_old_dod_edge() -> None:
+    rule = _ref("Filing cards under an epic")
+    assert "old epic's DoD card" in rule
+    assert "-X DELETE" in rule
 
 
 def test_filing_rule_creates_missing_dod_card() -> None:
@@ -173,7 +213,8 @@ def test_step1_routes_dod_cards() -> None:
 def test_workflow_diagram_has_dod_branch() -> None:
     text = _SKILL.read_text(encoding="utf-8")
     diagram = text.split("digraph build_from_issue", 1)[1].split("```", 1)[0]
-    assert '"DoD card?"' in diagram
+    assert '"DoD card?" -> "DoD path' in diagram
+    assert '[label="yes (labeled definition-of-done)"]' in diagram
     assert "references/definition-of-done.md" in diagram
 
 
@@ -185,8 +226,7 @@ def test_step11b_filing_rule_points_to_reference() -> None:
 
 def test_red_flag_dod_pr() -> None:
     flags = _section(_SKILL, "Red Flags")
-    assert "DoD card" in flags
-    assert "PR" in flags
+    assert "creating a branch or opening a PR for a DoD card" in flags
 
 
 # --- build-from-issue reads the shared kanban config ---------------------------
