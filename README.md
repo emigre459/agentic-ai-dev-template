@@ -594,6 +594,12 @@ workflow).
 skills apply (all listed in `.github/repo-settings/labels.json`). `build-from-issue`
 suggests a bump when it reads the card and applies the label once the PR exists.
 
+Only a maintainer's label picks the bump. Dependabot labels its own PRs `major`,
+`minor` or `patch` for the dependency's version jump whenever those three labels
+exist, and a dependency's major is not yours. The `skip-release` label in the same
+list turns that off: never put it on a PR, it works by existing. A repo set up
+before it was added gets it from the label one-liner below.
+
 **Publishing** is the `release` skill's job. It finds the draft, shows its version and
 PR list, writes a summary of at most one paragraph, and asks you to approve both. Only
 then does it push the tag (`vX.Y.Z`) at `main`'s head under your login, and run the

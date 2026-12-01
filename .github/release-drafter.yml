@@ -4,6 +4,11 @@
 # The semver bump comes from a label on the merged PRs: `major`, `minor`, or
 # `patch`. With no label the bump is patch. The labels are created by
 # `make apply_repo_settings_bootstrap` (see .github/repo-settings/labels.json).
+#
+# Only a maintainer's label picks the bump. Dependabot labels its own PRs with
+# the dependency's semver jump whenever all three labels exist, which would make
+# a dependency's major our major. The `skip-release` label (never put on a PR)
+# turns that off: Dependabot skips semver labels in a repo that has it.
 name-template: 'v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
 version-resolver:

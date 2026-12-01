@@ -764,3 +764,17 @@ def test_readme_says_a_template_release_should_change_a_skill() -> None:
     assert "changes no skill" in release
     assert "`.agents/skill-config/release.md`" in release
     assert "`make init` deletes that file" in release
+
+
+def test_release_docs_say_dependabot_never_picks_the_bump() -> None:
+    # Dependabot labels its own PRs major/minor/patch whenever all three labels
+    # exist; the skip-release label in labels.json turns that off (#126).
+    docs = {
+        "release-drafter.yml": _GITHUB / "release-drafter.yml",
+        "release skill": _REPO / ".agents/skills/release/SKILL.md",
+        "README": _REPO / "README.md",
+    }
+    for name, path in docs.items():
+        text = " ".join(path.read_text().split())
+        assert "skip-release" in text, f"{name}: say what stops Dependabot's labels"
+        assert "Dependabot" in text, name

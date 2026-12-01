@@ -10,7 +10,7 @@ allowed-tools: Bash AskUserQuestion Read
 
 ## Overview
 
-Publishes the release that `release-drafter` keeps drafted from merged PRs. The version comes from the PR labels (`major`, `minor`; no label means patch), so it is chosen earlier, when PRs are labeled. This skill reads the draft, writes a one-paragraph summary, pushes the release tag at `main`'s head under the user's own login, and publishes through `.github/workflows/release.yml`, which runs only from `main` and publishes onto that tag. The workflow never creates the tag, so a repo can let only its admins create release tags: GitHub Actions cannot bypass such a rule in a personally owned repo. **Publishing is outward-facing: never publish without the user's explicit OK for that release, and this skill never merges anything.**
+Publishes the release that `release-drafter` keeps drafted from merged PRs. The version comes from the PR labels (`major`, `minor`; no label means patch), so it is chosen earlier, when PRs are labeled. Only a maintainer's label counts: Dependabot would label its own PRs with the dependency's semver jump, and the repo's `skip-release` label (never put on a PR) stops it. This skill reads the draft, writes a one-paragraph summary, pushes the release tag at `main`'s head under the user's own login, and publishes through `.github/workflows/release.yml`, which runs only from `main` and publishes onto that tag. The workflow never creates the tag, so a repo can let only its admins create release tags: GitHub Actions cannot bypass such a rule in a personally owned repo. **Publishing is outward-facing: never publish without the user's explicit OK for that release, and this skill never merges anything.**
 
 ## Step 0: Make sure there is a release to compare with
 
