@@ -1105,7 +1105,7 @@ def test_main_refuses_when_the_workflow_lacks_the_environment(
     gh.configure(workflow=_JOB)
     assert _create(gh, tmp_path, monkeypatch) == 1
     err = capsys.readouterr().err
-    assert "environment: skills-update" in err
+    assert "    environment:\n      name: skills-update\n      deployment: false" in err
     assert ".github/workflows/skills-update.yml" in err and "merge" in err
     assert not any("/app-manifests/" in x for a in _argvs(gh) for x in a)
     assert _secret_sets(gh) == []
@@ -1301,7 +1301,7 @@ def test_environment_only_refuses_without_the_workflow_line(
 ) -> None:
     gh.configure(workflow=_JOB)
     assert _env_only(gh, monkeypatch) == 1
-    assert "environment: skills-update" in capsys.readouterr().err
+    assert "      name: skills-update" in capsys.readouterr().err
 
 
 def test_environment_only_pat_leftover_mentions_no_app_key(

@@ -1223,7 +1223,9 @@ def test_update_workflow_runs_in_the_skills_update_environment() -> None:
     # The secrets live in this environment, which only the default branch may use:
     # a run from any other branch gets no token.
     (job,) = _workflow("skills-update.yml")["jobs"].values()
-    assert job["environment"] == "skills-update"
+    # deployment: false skips a nightly deployment record; the live test (#97,
+    # kit Check E) showed GitHub still enforces the branch rule in that mode.
+    assert job["environment"] == {"name": "skills-update", "deployment": False}
     assert "default branch" in (_WORKFLOWS / "skills-update.yml").read_text()
 
 

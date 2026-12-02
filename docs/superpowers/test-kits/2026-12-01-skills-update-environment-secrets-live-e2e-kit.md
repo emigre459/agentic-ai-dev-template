@@ -13,7 +13,7 @@ It takes about 20 minutes and two browser clicks (Create, Install). Everything h
 **Pass criterion:**
 - Check B's token step succeeds on `main`.
 - Checks C and D get no token.
-- Check G shows a job with `environment: skills-update` still runs on a Free private repo and reads its repo-level secret.
+- Check G shows a job whose `environment:` names `skills-update` still runs on a Free private repo and reads its repo-level secret.
 
 The update action itself fails later in these runs, because the scratch repo has no skills to update. That's expected: every check reads the **"Choose the token"** step, or whether the job started at all.
 
@@ -49,7 +49,7 @@ cd ~ && { gh repo view "$REPO" >/dev/null 2>&1 || gh repo create "$REPO" --publi
   && cd ~/skills-env-e2e && git symbolic-ref HEAD refs/heads/main \
   && mkdir -p .github/workflows \
   && sed -e "s#uses: ./.github/actions/skills-update#uses: emigre459/agentic-ai-dev-template/.github/actions/skills-update@$BRANCH#" \
-         -e '/^    environment: skills-update$/d' \
+         -e '/^    environment:$/,/^      deployment: false$/d' \
          "$T/.github/workflows/skills-update.yml" > .github/workflows/skills-update.yml \
   && echo "environment lines: $(grep -c '^    environment:' .github/workflows/skills-update.yml)" \
   && git add -A && git commit -qm "Seed without the environment line" && git push -q -u origin main \
@@ -64,7 +64,7 @@ Expected: `environment lines: 0`, then `STEP 1 OK`. (The workflow's header comme
 python3 "$SETUP" --repo "$REPO" --environment-only; echo "exit=$?"
 ```
 
-Expected: `exit=1`, and the error shows the line `environment: skills-update` to add, and says to merge it first.
+Expected: `exit=1`, and the error shows the `environment:` block (`name: skills-update`, `deployment: false`) to add, and says to merge it first.
 
 ## 2. Add the line, then set up the App
 
@@ -122,30 +122,29 @@ Expected: the run fails without running any step, with an annotation like `Branc
 ## 5. Check D: drop the line, get no secret
 
 ```bash
-sed -i.bak '/^    environment: skills-update$/d' .github/workflows/skills-update.yml && rm .github/workflows/skills-update.yml.bak
+sed -i.bak '/^    environment:$/,/^      deployment: false$/d' .github/workflows/skills-update.yml && rm .github/workflows/skills-update.yml.bak
 git commit -qam "no environment" && git push -q
 RUN=$(dispatch attacker); steps "$RUN"; gh run view "$RUN" -R "$REPO" --log-failed | grep -m1 'No SKILLS_UPDATE'
 ```
 
 Expected: `Choose the token: failure`, and the log line `No SKILLS_UPDATE_APP_CLIENT_ID/... secret is set in the skills-update environment (or at repo level)`. `Mint a GitHub App token` is `skipped`.
 
-## 6. Check E: does `deployment: false` keep the branch rule?
+## 6. Check E: the short form refuses too
+
+The template's job uses `environment:` with `name: skills-update` and `deployment: false`: no deployment record per run. (Decided on 2026-12-01: this check, then on `deployment: false`, was refused exactly like Check C.) A repo may also use the short form, which records deployments; it must refuse the same way.
 
 ```bash
 python3 - <<'PY'
 p = ".github/workflows/skills-update.yml"
 s = open(p).read()
-s = s.replace("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    environment:\n      name: skills-update\n      deployment: false\n", 1)
+s = s.replace("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    environment: skills-update\n", 1)
 open(p, "w").write(s)
 PY
-git commit -qam "deployment: false" && git push -q
+git commit -qam "short form" && git push -q
 RUN=$(dispatch attacker); gh run view "$RUN" -R "$REPO"; steps "$RUN"
 ```
 
-Record which of these you see:
-- **Refused with the same annotation as Check C** (`Branch "attacker" is not allowed to deploy to skills-update due to environment protection rules.`): `deployment: false` keeps the branch rule, so we can switch to it and stop the nightly deployment records. "No steps ran" alone isn't enough: a workflow-file error also runs no steps, so check the annotation.
-- **Steps ran, and `Mint a GitHub App token: success`:** `deployment: false` bypasses the branch rule. We keep the default mode. (Delete this run's logs; nothing was pushed with the token.)
-- **Steps ran, but `Mint a GitHub App token: skipped`** (no secrets reached the job): it doesn't bypass the rule, but it doesn't refuse cleanly either. Send it back as is.
+Expected: refused with the same annotation as Check C (`Branch "attacker" is not allowed to deploy to skills-update due to environment protection rules.`). "No steps ran" alone isn't enough: a workflow-file error also runs no steps, so check the annotation.
 
 ## 7. Check F: leftovers are reported, not deleted
 
@@ -188,7 +187,7 @@ gh secret set SKILLS_UPDATE_TOKEN --env skills-update -R "$FREE" --body not-a-re
 
 **Send back:** the raw output of all three `gh` calls (the PUT's error text is what `_NO_ENVIRONMENTS_RE` must match), and the script's output.
 
-Then check that a job with `environment: skills-update` still runs there and reads a repo secret:
+Then check that a job whose `environment:` names `skills-update` still runs there and reads a repo secret:
 
 ```bash
 gh secret set SKILLS_UPDATE_TOKEN -R "$FREE" --body not-a-real-token
@@ -216,6 +215,6 @@ open "https://github.com/settings/apps"         # skills-env-e2e-skills-update >
 | C | `attacker` branch refused before any step | |
 | D | no `environment:` line: Choose the token fails with the no-token error | |
 | 2b | rerunning `--environment-only` keeps a hand-added required reviewer | |
-| E | `deployment: false` from `attacker`: refused with Check C's annotation, or steps ran (Mint success / skipped)? | |
+| E | short form `environment: skills-update` from `attacker`: refused with Check C's annotation | |
 | F | repo-level leftover listed with its delete command, nothing deleted | |
 | G | Free private: raw PUT error text; job still runs and reads the repo secret | |

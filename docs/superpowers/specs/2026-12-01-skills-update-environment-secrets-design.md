@@ -314,3 +314,15 @@ Done in a scratch public repo by the user:
 - How the fake `gh` is extended, as long as existing tests keep their meaning.
 - Whether `ensure_environment` sends one call or two for the PUT and the policy
   list.
+
+## Amendment — 2026-12-01 (live kit Check E)
+
+Check E dispatched from a non-default branch with `deployment: false`. GitHub refused it with the same annotation as Check C (`Branch "attacker" is not allowed to deploy to skills-update due to environment protection rules.`), and recorded no deployment for that run. Per the read-back decision ("switch to it only if that run is refused"), the workflow's job now uses:
+
+```yaml
+environment:
+  name: skills-update
+  deployment: false
+```
+
+The setup script's refusal suggests that block. Its workflow check still accepts the short form too, which works with deployment records. The kit's Check E now checks that the short form is refused the same way.

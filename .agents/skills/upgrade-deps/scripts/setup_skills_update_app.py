@@ -908,9 +908,10 @@ def _workflow_line_missing(repo: str, branch: str) -> SetupError:
     return SetupError(
         f"{WORKFLOW_PATH} on {repo}'s default branch {branch} doesn't run in the "
         f"{ENVIRONMENT} environment, so secrets stored there would break its nightly "
-        f"run. Add this line under its `skills-update:` job (if the job already has "
-        "an `environment:` key, change that key to this line rather than adding a "
-        f"second one), merge that first, then rerun:\n    environment: {ENVIRONMENT}"
+        f"run. Add these lines under its `skills-update:` job (if the job already "
+        "has an `environment:` key, replace that key with them rather than adding a "
+        "second one), merge that first, then rerun:\n    environment:\n"
+        f"      name: {ENVIRONMENT}\n      deployment: false"
     )
 
 

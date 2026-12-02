@@ -485,7 +485,9 @@ Which identity opens the PR decides whether its CI runs, so the workflow needs o
 of these secrets (the workflow has no `GITHUB_TOKEN` fallback, because pushes made
 with that token do not trigger CI). They are **environment secrets** of the
 `skills-update` environment, which only the default branch may use: the workflow's
-job says `environment: skills-update`. A repo or org secret would reach a modified
+job's `environment:` names `skills-update` (with `deployment: false`, so the nightly
+run leaves no deployment record; the branch rule still applies). A repo or org
+secret would reach a modified
 copy of the workflow run from anyone's branch, which could then mint the bot's
 token and push as the bot (the skills-update lane trusts those pushes).
 
@@ -531,7 +533,8 @@ A repo set up before the environment existed has its secrets at repo level (or a
 org level). The nightly run keeps working, but the gap stays open until they move:
 
 1. Make sure the default branch's `.github/workflows/skills-update.yml` has
-   `environment: skills-update` under its `skills-update:` job (merge that first:
+   an `environment:` naming `skills-update` under its `skills-update:` job (the
+   template's form is `name: skills-update` with `deployment: false`; merge that first:
    a skills update never changes this workflow).
 2. Run the setup script with `--environment-only`. It creates the environment and
    prints the exact steps for this repo.
@@ -570,7 +573,7 @@ it can be a required check:
       - uses: emigre459/agentic-ai-dev-template/.github/actions/skills-drift@vX.Y.Z
 ```
 
-Keep the copied workflow's `environment: skills-update` line: its secrets live in
+Keep the copied workflow's `environment:` block (`name: skills-update`): its secrets live in
 that environment. Give it a secret to open the PR with (see "Staying up to date"):
 
 ```bash

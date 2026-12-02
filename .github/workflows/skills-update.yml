@@ -44,7 +44,11 @@ jobs:
   skills-update:
     name: skills update
     runs-on: ubuntu-latest
-    environment: skills-update
+    # deployment: false uses the environment's secrets without a deployment record
+    # per run; GitHub still enforces its branch rule (verified live for #97).
+    environment:
+      name: skills-update
+      deployment: false
     permissions:
       contents: write
       pull-requests: write
