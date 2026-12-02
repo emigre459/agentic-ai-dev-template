@@ -19,7 +19,7 @@ The update action itself fails later in these runs, because the scratch repo has
 
 ## 0. Variables and helpers
 
-Run everything from one terminal, starting in your checkout of this branch.
+Run everything from one terminal, starting in your checkout of this branch. **Paste one block at a time, and wait for the prompt to come back before pasting the next.** A block pasted early is typed into the one still running and garbles it.
 
 ```bash
 T=$(git rev-parse --show-toplevel)
@@ -41,16 +41,22 @@ steps() { gh run view "$1" -R "$REPO" --json jobs --jq '.jobs[0].steps[] | "\(.n
 
 ## 1. Scratch repo whose workflow lacks the line
 
+Safe to rerun: it reuses the repo if `gh repo create` already made it (GitHub can report an error and still create it), and every line stops at the first failure, so nothing runs outside the scratch repo.
+
 ```bash
-cd ~ && gh repo create "$REPO" --public --clone && cd skills-env-e2e
-git symbolic-ref HEAD refs/heads/main
-mkdir -p .github/workflows
-sed -e "s#uses: ./.github/actions/skills-update#uses: emigre459/agentic-ai-dev-template/.github/actions/skills-update@$BRANCH#" \
-    -e '/^    environment: skills-update$/d' \
-    "$T/.github/workflows/skills-update.yml" > .github/workflows/skills-update.yml
-grep -c 'environment:' .github/workflows/skills-update.yml   # expect 0
-git add -A && git commit -qm "Seed without the environment line" && git push -q -u origin main
+cd ~ && { gh repo view "$REPO" >/dev/null 2>&1 || gh repo create "$REPO" --public; } \
+  && { [ -d ~/skills-env-e2e/.git ] || gh repo clone "$REPO" ~/skills-env-e2e; } \
+  && cd ~/skills-env-e2e && git symbolic-ref HEAD refs/heads/main \
+  && mkdir -p .github/workflows \
+  && sed -e "s#uses: ./.github/actions/skills-update#uses: emigre459/agentic-ai-dev-template/.github/actions/skills-update@$BRANCH#" \
+         -e '/^    environment: skills-update$/d' \
+         "$T/.github/workflows/skills-update.yml" > .github/workflows/skills-update.yml \
+  && echo "environment lines: $(grep -c '^    environment:' .github/workflows/skills-update.yml)" \
+  && git add -A && git commit -qm "Seed without the environment line" && git push -q -u origin main \
+  && echo "STEP 1 OK"
 ```
+
+Expected: `environment lines: 0`, then `STEP 1 OK`. (The workflow's header comment also mentions `environment:`, so count only the job-level key.) No `STEP 1 OK` means it stopped; fix the error it printed and rerun the block.
 
 **Check A: the script refuses before changing secrets.**
 
@@ -65,7 +71,7 @@ Expected: `exit=1`, and the error shows the line `environment: skills-update` to
 ```bash
 sed "s#uses: ./.github/actions/skills-update#uses: emigre459/agentic-ai-dev-template/.github/actions/skills-update@$BRANCH#" \
     "$T/.github/workflows/skills-update.yml" > .github/workflows/skills-update.yml
-grep -c '^    environment: skills-update$' .github/workflows/skills-update.yml   # expect 1
+grep -c '^    environment:' .github/workflows/skills-update.yml   # expect 1
 git commit -qam "Run in the skills-update environment" && git push -q
 python3 "$SETUP" --repo "$REPO"     # click Create, then Install (this repo only), then Enter
 ```
