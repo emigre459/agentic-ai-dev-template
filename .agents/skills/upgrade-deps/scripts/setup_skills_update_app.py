@@ -84,6 +84,11 @@ SECRET_NAMES = (APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME, PAT_SECRET_NAME)
 # the default branch, so a workflow run from any other branch gets no token.
 ENVIRONMENT = "skills-update"
 WORKFLOW_PATH = ".github/workflows/skills-update.yml"
+# Printed once, under the removal commands from move_steps, never as one of them.
+LEFTOVER_WARNING = (
+    "Until these are gone, a workflow on any branch can still read those copies "
+    "and mint the bot's token."
+)
 # The workflow's job that must run in the environment.
 WORKFLOW_JOB = "skills-update"
 _KEY_RE = re.compile(r"^(?P<indent>[ ]*)(?P<key>[A-Za-z0-9_-]+):[ ]*(?P<value>.*)$")
@@ -860,7 +865,8 @@ def move_steps(
     Returns
     -------
     list[str]
-        One line per step; empty when nothing is left over.
+        One command per copy; empty when nothing is left over. Callers print
+        ``LEFTOVER_WARNING`` once after them.
     """
     steps = [f"gh secret delete {name} --repo {repo}" for name in repo_left]
     steps += [
@@ -872,11 +878,6 @@ def move_steps(
         "App's old key, that other repos still use)"
         for name in org_left
     ]
-    if steps:
-        steps.append(
-            "Until these are gone, a workflow on any branch can still read those "
-            "copies and mint the bot's token."
-        )
     return steps
 
 
@@ -1325,6 +1326,7 @@ def _environment_only(args: argparse.Namespace) -> None:
         print("Then remove the copies outside the environment:")
         for line in steps:
             print(f"  - {line}")
+        print(f"    {LEFTOVER_WARNING}")
     print(
         'Prove it: run "skills update" by hand '
         f"(gh workflow run skills-update.yml --repo {repo})."
@@ -1407,6 +1409,7 @@ def _run(args: argparse.Namespace) -> None:
     if org_mode:
         done.append(_org_gap_note())
     leftovers: list[str] = []
+    copies_left = False  # leftovers are removal commands, so warn under them
     if environment:
         # The App exists by now: a failed read-only check must not abort (a rerun
         # would make a second App), so it becomes a Next line instead.
@@ -1426,12 +1429,15 @@ def _run(args: argparse.Namespace) -> None:
             ]
         else:
             leftovers = move_steps(repo, checked.repo_id, args.org, repo_left, org_left)
+            copies_left = bool(leftovers)
     print("\nDone:")
     for line in done:
         print(f"  - {line}")
     print("Next:")
     for line in leftovers:
         print(f"  - {line}")
+    if copies_left:
+        print(f"    {LEFTOVER_WARNING}")
     if lane_changed:
         print(
             f"  - Commit {LANE_FILE} and merge it to the default branch: the review "

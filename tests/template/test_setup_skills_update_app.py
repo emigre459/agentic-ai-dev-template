@@ -1305,6 +1305,70 @@ def test_environment_only_pat_leftover_mentions_no_app_key(
     assert "delete the old key" not in out
 
 
+# --- #135: the leftover warning, and which environment secrets are set -------------
+
+CLIENT_ID = "SKILLS_UPDATE_APP_CLIENT_ID"
+KEY = "SKILLS_UPDATE_APP_PRIVATE_KEY"
+PAT = "SKILLS_UPDATE_TOKEN"
+
+
+def _warning_placement(out: str, command: str, after: str) -> None:
+    """The warning prints once, unbulleted, after ``command`` and before ``after``."""
+    assert out.count(app.LEFTOVER_WARNING) == 1
+    lines = out.splitlines()
+    at = next(i for i, line in enumerate(lines) if app.LEFTOVER_WARNING in line)
+    assert not lines[at].lstrip().startswith("- ")
+    assert next(i for i, line in enumerate(lines) if command in line) < at
+    assert at < next(i for i, line in enumerate(lines) if after in line)
+
+
+def test_move_steps_returns_only_commands() -> None:
+    assert app.move_steps("owner/repo", 777, None, [PAT], []) == [
+        "gh secret delete SKILLS_UPDATE_TOKEN --repo owner/repo"
+    ]
+    assert app.move_steps("owner/repo", 777, None, [], []) == []
+
+
+def test_main_leftover_warning_prints_once_after_the_commands(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(repo_secrets=[PAT])
+    assert _create(gh, tmp_path, monkeypatch) == 0
+    _warning_placement(
+        capsys.readouterr().out,
+        "gh secret delete SKILLS_UPDATE_TOKEN --repo owner/repo",
+        "Prove the install",
+    )
+
+
+def test_environment_only_leftover_warning_prints_once(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(repo_secrets=[PAT])
+    assert _env_only(gh, monkeypatch) == 0
+    _warning_placement(
+        capsys.readouterr().out,
+        "gh secret delete SKILLS_UPDATE_TOKEN --repo owner/repo",
+        "Prove it",
+    )
+
+
+def test_environment_only_no_leftovers_prints_no_warning(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "remove the copies" not in out
+    assert app.LEFTOVER_WARNING not in out
+
+
 # --- Checkpoint review fixes ---------------------------------------------------------
 
 
