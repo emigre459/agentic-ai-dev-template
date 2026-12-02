@@ -1,10 +1,11 @@
-"""The review-skill validator: cross-skill script calls, shebang-aware ``+x``, JSON.
+"""The review-skill validator: cross-skill script calls and pointers, ``+x``, JSON.
 
 ``.agents/skills/review-skill/scripts/validate.py`` is stdlib-only and run as a
 script, so these tests drive its real command line (``--json <path>``) and read
 the report back. ``test_every_shipped_skill_passes`` is the mechanical guard for
-the rule that no skill tells the agent to run another skill's scripts: it runs
-the validator over every directory under ``.agents/skills/``.
+the rule that a skill stands alone (it neither runs another skill's scripts nor
+points into another skill's folder): it runs the validator over every directory
+under ``.agents/skills/``.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ SKILLS_DIR = REPO_ROOT / ".agents" / "skills"
 VALIDATOR = SKILLS_DIR / "review-skill" / "scripts" / "validate.py"
 
 EXTERNAL_CHECK = "No cross-skill script invocations"
+POINTER_CHECK = "No pointers into another skill's folder"
 
 SHIPPED_SKILLS = sorted(
     p.name for p in SKILLS_DIR.iterdir() if p.is_dir() and not p.name.startswith(".")
@@ -30,7 +32,11 @@ SHIPPED_SKILLS = sorted(
 
 
 def make_skill(
-    root: Path, name: str, body: str, files: dict[str, str] | None = None
+    root: Path,
+    name: str,
+    body: str,
+    files: dict[str, str] | None = None,
+    frontmatter_extra: str = "",
 ) -> Path:
     """Create ``root/name`` with a minimal valid ``SKILL.md`` and extra files.
 
@@ -44,6 +50,9 @@ def make_skill(
         Markdown body for ``SKILL.md``.
     files : dict[str, str] | None
         Extra files, keyed by path relative to the skill directory.
+    frontmatter_extra : str
+        Extra frontmatter lines (each ending in a newline), such as an
+        ``allowed-tools:`` entry.
 
     Returns
     -------
@@ -54,7 +63,7 @@ def make_skill(
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text(
         f"---\nname: {name}\ndescription: A fixture skill used by the validator "
-        f"tests. Use when testing.\n---\n\n{body}\n",
+        f"tests. Use when testing.\n{frontmatter_extra}---\n\n{body}\n",
         encoding="utf-8",
     )
     for rel, content in (files or {}).items():
@@ -174,8 +183,7 @@ def test_the_skills_own_repo_relative_path_passes(tmp_path: Path) -> None:
 )
 def test_source_in_prose_is_not_a_command(tmp_path: Path, sentence: str) -> None:
     skill = make_skill(tmp_path, "my-skill", sentence)
-    code, results = run_validator(skill, tmp_path)
-    assert code == 0, results
+    _, results = run_validator(skill, tmp_path)
     assert levels(results, EXTERNAL_CHECK) == ["PASS"]
 
 
@@ -185,8 +193,7 @@ def test_an_end_of_sentence_dot_is_not_a_source_command(tmp_path: Path) -> None:
         "my-skill",
         "Read `notes`. ../other-skill/SKILL.md is the pointer, as in `x`. ../a/b.md",
     )
-    code, results = run_validator(skill, tmp_path)
-    assert code == 0, results
+    _, results = run_validator(skill, tmp_path)
     assert levels(results, EXTERNAL_CHECK) == ["PASS"]
 
 
@@ -232,17 +239,125 @@ def test_an_in_skill_script_passes(tmp_path: Path) -> None:
     assert levels(results, EXTERNAL_CHECK) == ["PASS"]
 
 
-def test_a_sibling_skill_md_pointer_is_allowed(tmp_path: Path) -> None:
+def test_a_sibling_skill_md_pointer_fails(tmp_path: Path) -> None:
     skill = make_skill(
         tmp_path,
         "my-skill",
-        "For the merge-readiness report, follow `../resolve-pr-concerns/SKILL.md`.\n"
-        "Details live in ../plan-issues/SKILL.md (read it; do not run it).\n"
+        "For the merge-readiness report, follow `../resolve-pr-concerns/SKILL.md`.",
+    )
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1
+    assert levels(results, POINTER_CHECK) == ["FAIL"]
+    assert levels(results, EXTERNAL_CHECK) == ["PASS"]
+    message = next(r["message"] for r in results if r["check"] == POINTER_CHECK)
+    assert "../resolve-pr-concerns" in message
+
+
+def test_another_skills_dir_placeholder_fails(tmp_path: Path) -> None:
+    other = make_skill(
+        tmp_path / "a",
+        "my-skill",
+        "```\npython3 <resolve-pr-concerns skill dir>/scripts/x.py\n```\n",
+    )
+    _, results = run_validator(other, tmp_path)
+    assert levels(results, POINTER_CHECK) == ["FAIL"]
+
+    own = make_skill(
+        tmp_path / "b",
+        "my-skill",
+        "```\npython3 <my-skill skill dir>/scripts/x.py\n```\n",
+    )
+    code, results = run_validator(own, tmp_path)
+    assert code == 0, results
+    assert levels(results, POINTER_CHECK) == ["PASS"]
+
+
+def test_allowed_tools_is_scanned(tmp_path: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        "my-skill",
+        "Body.",
+        frontmatter_extra=(
+            "allowed-tools: Bash(python3 .agents/skills/other/scripts/x.py)\n"
+        ),
+    )
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1
+    assert levels(results, POINTER_CHECK) == ["FAIL"]
+    message = next(r["message"] for r in results if r["check"] == POINTER_CHECK)
+    assert "allowed-tools" in message
+
+
+@pytest.mark.parametrize(
+    "pointer", [".agents/skills/other/SKILL.md", ".claude/skills/other/"]
+)
+def test_a_skills_segment_naming_another_skill_fails(
+    tmp_path: Path, pointer: str
+) -> None:
+    skill = make_skill(
+        tmp_path,
+        "my-skill",
+        "See `references/notes.md`.",
+        {"references/notes.md": f"Background lives in `{pointer}`.\n"},
+    )
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1, pointer
+    assert levels(results, POINTER_CHECK) == ["FAIL"], pointer
+    message = next(r["message"] for r in results if r["check"] == POINTER_CHECK)
+    assert "references/notes.md" in message
+
+
+def test_a_reference_file_may_point_at_its_own_skill_root(tmp_path: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        "my-skill",
+        "See `references/x.md`.",
+        {
+            "references/x.md": (
+                "The steps are in ../SKILL.md; the helper is ../scripts/tool.py.\n"
+            ),
+        },
+    )
+    code, results = run_validator(skill, tmp_path)
+    assert code == 0, results
+    assert levels(results, POINTER_CHECK) == ["PASS"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Run `gh api repos/o/r/issues/{old}/sub_issue` and `gh api .../issues/{old}/sub_issue`.",
+        "List them with `gh api repos/<owner>/<repo>/issues`.",
+        "Skills live in `.agents/skills/<name>/`.",
+        "Normalised URLs: https://example.com/a/../b/ resolves to /b/.",
+        (
+            "Skills live in the canonical `.agents/skills/` dir, read via the "
+            "`.claude/skills` symlink (`.claude/skills/`), and the project."
+        ),
+        (
+            "Adapted from [upstream `dependency-refresh`]"
+            "(https://github.com/o/r/blob/main/.claude/skills/dependency-refresh/SKILL.md)."
+        ),
+    ],
+)
+def test_api_paths_and_placeholders_are_not_pointers(tmp_path: Path, text: str) -> None:
+    skill = make_skill(tmp_path, "my-skill", text)
+    code, results = run_validator(skill, tmp_path)
+    assert code == 0, results
+    assert levels(results, POINTER_CHECK) == ["PASS"], text
+
+
+def test_a_plain_skill_name_mention_passes(tmp_path: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        "my-skill",
+        "For a cold read of the diff, see the `explain-diff` skill.\n"
         "Ordinary repo commands are fine: `make pr_check`, `gh pr view 1`,\n"
         "`git status`, `uv run pytest tests/ -k thing`, `python3 -m pytest tests/`.",
     )
     code, results = run_validator(skill, tmp_path)
     assert code == 0, results
+    assert levels(results, POINTER_CHECK) == ["PASS"]
     assert levels(results, EXTERNAL_CHECK) == ["PASS"]
 
 
@@ -334,3 +449,4 @@ def test_every_shipped_skill_passes(skill_name: str, tmp_path: Path) -> None:
     failures = [r for r in results if r["level"] == "FAIL"]
     assert failures == [], failures
     assert code == 0
+    assert levels(results, POINTER_CHECK) == ["PASS"]

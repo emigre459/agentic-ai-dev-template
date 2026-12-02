@@ -564,8 +564,10 @@ _COMMAND_START_RE = re.compile(r"(?:^|&&|\|\||[;|])\s*(?:\$\s+)?([^\s&|;]+)")
 # `source path` and its POSIX spelling `. path`; only at a command position,
 # since "source" and "." are ordinary prose ("open source", end of a sentence).
 _SOURCE_RE = re.compile(r"(?:^|&&|\|\||[;|])\s*(?:\$\s+)?(?:source|\.)\s+([^\s&|;]+)")
-# A `skills/<name>/` path segment (`.agents/skills/<name>/...` and friends).
-_SKILLS_SEGMENT_RE = re.compile(r"(?:^|/)skills/([^/]+)/")
+# A `skills/<name>/` path segment (`.agents/skills/<name>/...` and friends). The
+# name holds no whitespace or backtick, so prose such as "`.agents/skills/` dir,
+# read via `.claude/..." is not read as one long segment.
+_SKILLS_SEGMENT_RE = re.compile(r"(?:^|/)skills/([^/\s`]+)/")
 _PLACEHOLDER_CHARS = ("<", ">", "$", "{", "}", "*", "?")
 _LEADING_QUOTES = "\"'`("
 _TRAILING_JUNK = "\"'`),.;:"
@@ -696,6 +698,14 @@ def _lexically_inside(skill_dir: Path, target: str) -> bool:
     return any(resolved == root or resolved.startswith(root + os.sep) for root in roots)
 
 
+def _own_names(skill_dir: Path) -> set[str]:
+    """Return the names this skill goes by: its folder name, symlinks resolved."""
+    return {
+        os.path.basename(os.path.abspath(skill_dir)),
+        os.path.basename(os.path.realpath(skill_dir)),
+    }
+
+
 def _problem_with(skill_dir: Path, target: str) -> str | None:
     """Return why running ``target`` leaves the skill, or ``None`` when it is fine.
 
@@ -718,8 +728,7 @@ def _problem_with(skill_dir: Path, target: str) -> str | None:
     str | None
         A short reason, or ``None`` when ``target`` is inside the skill.
     """
-    own_names = {os.path.basename(os.path.abspath(skill_dir))}
-    own_names.add(os.path.basename(os.path.realpath(skill_dir)))
+    own_names = _own_names(skill_dir)
     relative = not (os.path.isabs(target) or target.startswith("~"))
     segment = _SKILLS_SEGMENT_RE.search(target)
     if segment:
@@ -736,6 +745,33 @@ def _problem_with(skill_dir: Path, target: str) -> str | None:
     return None
 
 
+def _reference_texts(skill_dir: Path) -> dict[str, str]:
+    """Return every readable ``references/**/*.md`` file, keyed by skill-relative path.
+
+    Parameters
+    ----------
+    skill_dir : Path
+        The skill directory.
+
+    Returns
+    -------
+    dict[str, str]
+        File text keyed by POSIX path relative to ``skill_dir``, in sorted
+        order; files that cannot be read as UTF-8 are skipped.
+    """
+    texts: dict[str, str] = {}
+    ref_dir = skill_dir / "references"
+    if ref_dir.is_dir():
+        for ref in sorted(ref_dir.rglob("*.md")):
+            try:
+                texts[ref.relative_to(skill_dir).as_posix()] = ref.read_text(
+                    encoding="utf-8"
+                )
+            except (OSError, UnicodeDecodeError):
+                continue
+    return texts
+
+
 def check_external_script_references(skill_dir: Path, body: str) -> None:
     """Fail when a skill tells the agent to run a script outside its own folder.
 
@@ -750,8 +786,8 @@ def check_external_script_references(skill_dir: Path, body: str) -> None:
     ``skills/<name>/`` segment naming another skill
     (``.agents/skills/other/scripts/x.py``). Paths
     containing a placeholder (``<skill-dir>/...``, ``${VAR}/...``) or a glob
-    are exempt, and prose pointers such as ``../<sibling>/SKILL.md`` are
-    allowed.
+    are exempt. Prose pointers into another skill's folder are
+    ``check_cross_skill_pointers``' job.
 
     Parameters
     ----------
@@ -762,16 +798,7 @@ def check_external_script_references(skill_dir: Path, body: str) -> None:
     """
     cat = "External references"
     check = "No cross-skill script invocations"
-    sources: dict[str, str] = {"SKILL.md": body}
-    ref_dir = skill_dir / "references"
-    if ref_dir.is_dir():
-        for ref in sorted(ref_dir.rglob("*.md")):
-            try:
-                sources[ref.relative_to(skill_dir).as_posix()] = ref.read_text(
-                    encoding="utf-8"
-                )
-            except (OSError, UnicodeDecodeError):
-                continue
+    sources: dict[str, str] = {"SKILL.md": body, **_reference_texts(skill_dir)}
 
     offenders: list[str] = []
     for source, text in sources.items():
@@ -788,6 +815,105 @@ def check_external_script_references(skill_dir: Path, body: str) -> None:
             check,
             FAIL,
             "Run only scripts this skill ships, as python3 <skill-dir>/scripts/<name>.py: "
+            + "; ".join(offenders),
+        )
+    else:
+        record(cat, check, PASS)
+
+
+# A run of `../` at a path start (not inside `.../` or a URL) and the name it
+# lands on: `../other/SKILL.md` -> ("../", "other").
+_PARENT_POINTER_RE = re.compile(r"(?<![\w.:/])((?:\.\./)+)([A-Za-z0-9_][\w.-]*)/?")
+# `<other-skill skill dir>`: a placeholder for a named skill's folder.
+_NAMED_SKILL_DIR_RE = re.compile(r"<([A-Za-z0-9][\w-]*) skill dir>")
+# A web URL: a path inside one points at another project, not a local folder.
+_URL_RE = re.compile(r"https?://[^\s)\]>`'\"]+")
+
+
+def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[str]:
+    """Return every pointer in ``text`` into a folder other than this skill's.
+
+    Three shapes count: a ``../`` path at a path start whose lexical
+    resolution from ``source_dir`` leaves ``skill_dir`` (``../other/SKILL.md``);
+    a ``skills/<name>/`` segment naming another skill
+    (``.agents/skills/other/``, ``.claude/skills/other/``); and a
+    ``<<name> skill dir>`` placeholder naming another skill. Segments holding a
+    placeholder or glob (``.agents/skills/<name>/``) are generic, not pointers,
+    and a web URL (another project's skill on GitHub) is skipped.
+
+    Parameters
+    ----------
+    skill_dir : Path
+        The skill directory.
+    source_dir : Path
+        The directory ``text`` lives in, which a ``../`` path is read against.
+    text : str
+        Text to scan: Markdown, or an ``allowed-tools`` value.
+
+    Returns
+    -------
+    list[str]
+        One description per pointer: ``../`` paths first, then ``skills/``
+        segments, then named placeholders.
+    """
+    own_names = _own_names(skill_dir)
+    text = _URL_RE.sub(" ", text)
+    offenders: list[str] = []
+    for match in _PARENT_POINTER_RE.finditer(text):
+        dots, name = match.group(1), match.group(2)
+        if not _lexically_inside(skill_dir, os.path.join(source_dir, dots + name)):
+            offenders.append(f"{dots}{name}/ (outside this skill)")
+    for match in _SKILLS_SEGMENT_RE.finditer(text):
+        name = match.group(1)
+        if name in own_names or any(c in name for c in _PLACEHOLDER_CHARS):
+            continue
+        offenders.append(f"skills/{name}/ (another skill's folder)")
+    for match in _NAMED_SKILL_DIR_RE.finditer(text):
+        if match.group(1) not in own_names:
+            offenders.append(f"{match.group(0)} (another skill's folder)")
+    return offenders
+
+
+def check_cross_skill_pointers(skill_dir: Path, body: str, fm: dict[str, str]) -> None:
+    """Fail when a skill points into another skill's folder.
+
+    A skill stands alone: it names another skill in prose ("see the
+    explain-diff skill") and never by a path into that skill's folder,
+    because a repo may install it without the other skill, or at a different
+    version. Scanned text is the ``SKILL.md`` body, the ``allowed-tools``
+    frontmatter value and every ``.md`` file under ``references/`` (each read
+    against its own directory, so ``references/x.md`` may point at
+    ``../SKILL.md``). See ``_cross_skill_pointers`` for what counts.
+
+    Parameters
+    ----------
+    skill_dir : Path
+        The skill directory.
+    body : str
+        The ``SKILL.md`` body text.
+    fm : dict[str, str]
+        The parsed frontmatter.
+    """
+    cat = "External references"
+    check = "No pointers into another skill's folder"
+    sources: list[tuple[str, Path, str]] = [
+        ("SKILL.md", skill_dir, body),
+        ("allowed-tools", skill_dir, fm.get("allowed-tools", "")),
+    ]
+    for rel, text in _reference_texts(skill_dir).items():
+        sources.append((rel, (skill_dir / rel).parent, text))
+
+    offenders = [
+        f"{label}: {pointer}"
+        for label, source_dir, text in sources
+        for pointer in _cross_skill_pointers(skill_dir, source_dir, text)
+    ]
+    if offenders:
+        record(
+            cat,
+            check,
+            FAIL,
+            "Point only inside this skill; name other skills in prose: "
             + "; ".join(offenders),
         )
     else:
@@ -964,6 +1090,7 @@ def main(argv: list[str] | None = None) -> int:
         check_body(body, skill_dir)
         check_references(skill_dir, body)
         check_external_script_references(Path(skill_dir), body or "")
+        check_cross_skill_pointers(Path(skill_dir), body or "", fm)
         check_scripts(skill_dir)
         check_security(fm, skill_dir)
     elif dir_name is not None:

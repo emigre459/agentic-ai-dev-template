@@ -53,7 +53,7 @@ Capture all output. The script checks structural rules:
 - YAML frontmatter (name constraints, description constraints, no XML tags, reserved words)
 - Body size (line count, character count)
 - References (linked from SKILL.md, no cross-references, TOC for long files)
-- External references (FAIL when SKILL.md or a references file tells the agent to run a script outside the skill's own folder; `<placeholder>` paths are exempt, and prose pointers such as `../<sibling>/SKILL.md` are allowed)
+- External references (FAIL when SKILL.md or a references file tells the agent to run a script outside the skill's own folder, or when SKILL.md, `allowed-tools` or a references file points into another skill's folder: `../<sibling>/`, `.agents/skills/<sibling>/`, `<<sibling> skill dir>`; `<placeholder>` paths are exempt, and naming another skill in prose is fine)
 - Scripts (existence; only `#!` scripts need the executable bit, importable modules do not)
 - Security (hardcoded secrets, backslash paths)
 
