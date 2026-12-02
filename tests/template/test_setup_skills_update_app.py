@@ -1187,3 +1187,110 @@ def test_main_existing_app_warns_of_the_gap(
     assert app.main(EXISTING) == 0
     assert not any("/environments/" in x for a in _argvs(gh) for x in a)
     assert "can't be limited to a branch" in capsys.readouterr().out
+
+
+def _env_only(
+    gh: FakeGh, monkeypatch: pytest.MonkeyPatch, repo: str = "owner/repo"
+) -> int:
+    # Needs no checkout and reads no stdin: no lane file, no install prompt.
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    return app.main(["--repo", repo, "--environment-only"])
+
+
+def test_environment_only_creates_the_environment_and_prints_steps(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert _env_only(gh, monkeypatch) == 0
+    assert any(ENV_PATH in a and "PUT" in a for a in _argvs(gh))
+    assert not any("/app-manifests/" in x for a in _argvs(gh) for x in a)
+    assert _secret_sets(gh) == []
+    out = capsys.readouterr().out
+    assert (
+        "gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo owner/repo" in out
+    )
+    assert (
+        "gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --env skills-update "
+        "--repo owner/repo < the-key.pem"
+    ) in out
+    assert "--body <client-id>" in out
+    assert not (tmp_path / ".github").exists()
+
+
+def test_environment_only_repo_leftover_says_delete_old_key(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(repo_secrets=["SKILLS_UPDATE_APP_PRIVATE_KEY"])
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "gh secret delete SKILLS_UPDATE_APP_PRIVATE_KEY --repo owner/repo" in out
+    assert "delete the old key" in out
+
+
+def test_environment_only_shared_org_app_never_deletes_the_key(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(org_visible_secrets=ORG_SECRETS)
+    assert _env_only(gh, monkeypatch, "acme/repo") == 0
+    out = capsys.readouterr().out
+    assert "additional" in out
+    assert (
+        "orgs/acme/actions/secrets/SKILLS_UPDATE_APP_PRIVATE_KEY/repositories/777"
+    ) in out
+    assert "delete the old key" not in out
+    assert not any(a[1:3] == ["-X", "DELETE"] for a in _argvs(gh))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--org", "acme", "--org-secrets"], ["--org", "acme", "--existing-app", "x"]],
+    ids=["org-secrets", "existing-app"],
+)
+def test_environment_only_refuses_org_flags(
+    extra: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        app.main(["--repo", "acme/repo", "--environment-only", *extra])
+    assert exc.value.code == 2
+    assert "--environment-only can't be used with" in capsys.readouterr().err
+
+
+def test_environment_only_private_free_plan_says_so(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(private=True, env_put_error="gh: Not Found (HTTP 404)")
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "any branch" in out and "Pro, Team or Enterprise" in out
+    assert "--env skills-update" not in out
+
+
+def test_environment_only_refuses_without_the_workflow_line(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(workflow=_JOB)
+    assert _env_only(gh, monkeypatch) == 1
+    assert "environment: skills-update" in capsys.readouterr().err
+
+
+def test_environment_only_pat_leftover_mentions_no_app_key(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(repo_secrets=["SKILLS_UPDATE_TOKEN"])
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "gh secret delete SKILLS_UPDATE_TOKEN --repo owner/repo" in out
+    assert "delete the old key" not in out

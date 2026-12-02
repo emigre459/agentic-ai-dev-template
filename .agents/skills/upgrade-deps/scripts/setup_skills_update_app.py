@@ -1100,6 +1100,12 @@ def _parser() -> argparse.ArgumentParser:
         "org secrets, install the App and write the lane file (org repos only)",
     )
     parser.add_argument(
+        "--environment-only",
+        action="store_true",
+        help=f"only create the {ENVIRONMENT} environment (default branch only) and "
+        "print how to set or move the App or PAT secrets into it; no App",
+    )
+    parser.add_argument(
         "--branch",
         default=LANE_BRANCH,
         help="the update branch for a new lane file, if the workflow overrides the "
@@ -1129,6 +1135,11 @@ def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         parser.error("--repo must be owner/name")
     if args.org_secrets and not args.org:
         parser.error("--org-secrets needs --org")
+    if args.environment_only and (args.org_secrets or args.existing_app):
+        parser.error(
+            "--environment-only can't be used with --org-secrets or --existing-app: "
+            "org secrets can't be limited to a branch"
+        )
     if args.existing_app and not _NAME_RE.match(args.existing_app):
         parser.error("--existing-app must be the App's slug")
     if args.org and not _NAME_RE.match(args.org):
@@ -1211,6 +1222,58 @@ def _gap_note(org_mode: bool, environment: str | None) -> str | None:
             "that: then rerun this."
         )
     return None
+
+
+def _environment_only(args: argparse.Namespace) -> None:
+    """Create the environment and print how to put the secrets in it; no App."""
+    repo: str = args.repo
+    checked = _preflight(repo, want_root=False)
+    environment = _prepare_environment(repo, checked)
+    if environment is None:
+        print(_gap_note(org_mode=False, environment=None))
+        return
+    repo_left, org_left = leftover_secrets(
+        repo, org_owned=checked.owner_type == "Organization"
+    )
+    scope = f"--env {environment} --repo {repo}"
+    owner = repo.split("/")[0]
+    settings = (
+        f"https://github.com/organizations/{owner}/settings/apps/<app-slug>"
+        if checked.owner_type == "Organization"
+        else "https://github.com/settings/apps/<app-slug>"
+    )
+    key = "an additional private key" if org_left else "a new private key"
+    print(
+        f"The {environment} environment of {repo} is ready: only the default branch "
+        f"{checked.default_branch} can use it.\n"
+        "Put the secrets in it (each `gh secret set` prompts or reads stdin; never "
+        "put a token in argv):\n"
+        f"  - A PAT: gh secret set {PAT_SECRET_NAME} {scope}\n"
+        f"  - A GitHub App: copy its Client ID from {settings}, run "
+        f"gh secret set {APP_CLIENT_ID_SECRET_NAME} {scope} --body <client-id>, "
+        f"generate {key} on the same page, run "
+        f"gh secret set {APP_KEY_SECRET_NAME} {scope} < the-key.pem, then delete "
+        "the downloaded file."
+    )
+    if APP_KEY_SECRET_NAME in repo_left and not org_left:
+        print(
+            "    Once the nightly run works, delete the old key on the App's page "
+            "too: this script never kept it, so it can't be moved."
+        )
+    if org_left:
+        print(
+            "    The App's secrets are shared org secrets: keep the App's old key and "
+            "the org secrets, other repos use them."
+        )
+    steps = move_steps(repo, checked.repo_id, owner, repo_left, org_left)
+    if steps:
+        print("Then remove the copies outside the environment:")
+        for line in steps:
+            print(f"  - {line}")
+    print(
+        'Prove it: run "skills update" by hand '
+        f"(gh workflow run skills-update.yml --repo {repo})."
+    )
 
 
 def _run(args: argparse.Namespace) -> None:
@@ -1331,7 +1394,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _validate(parser, args)
     try:
-        _run(args)
+        if args.environment_only:
+            _environment_only(args)
+        else:
+            _run(args)
     except SetupError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
