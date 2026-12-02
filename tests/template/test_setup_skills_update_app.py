@@ -87,6 +87,14 @@ if args[:1] == ["api"] and "/contents/.github/workflows/" in path:
         sys.exit(1)
     print(base64.b64encode(cfg.get("workflow", WORKFLOW).encode()).decode())
     sys.exit(0)
+if args[:1] == ["api"] and path.endswith("/environments/skills-update") and method == "GET":
+    if cfg.get("env_existing") is None:
+        sys.stderr.write(not_found)
+        sys.exit(1)
+    env = {"name": "skills-update", "deployment_branch_policy": cfg["env_existing"]}
+    # gh applies --jq .deployment_branch_policy itself; mirror that.
+    print(json.dumps(env["deployment_branch_policy"] if "--jq" in args else env))
+    sys.exit(0)
 if args[:1] == ["api"] and path.endswith("/environments/skills-update"):
     if cfg.get("env_put_error"):
         sys.stderr.write(cfg["env_put_error"] + "\n")
@@ -1278,6 +1286,12 @@ def test_environment_only_private_free_plan_says_so(
     out = capsys.readouterr().out
     assert "any branch" in out and "Pro, Team or Enterprise" in out
     assert "--env skills-update" not in out
+    # Say what to run instead: the repo-level commands.
+    assert "gh secret set SKILLS_UPDATE_TOKEN --repo owner/repo" in out
+    assert (
+        "gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --repo owner/repo < the-key.pem"
+        in out
+    )
 
 
 def test_environment_only_refuses_without_the_workflow_line(
@@ -1382,3 +1396,68 @@ def test_preflight_accepts_an_unusual_default_branch_in_org_modes(
     gh.configure(default_branch="release+v2@main")
     argv = ["--repo", "acme/repo", "--org", "acme", "--org-secrets", "--no-browser"]
     assert _create(gh, tmp_path, monkeypatch, argv) == 0
+
+
+# --- Whole-branch review fixes ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "    environment: {name: skills-update}\n",
+        "    environment: { name: 'skills-update', deployment: false }\n",
+    ],
+    ids=["flow", "flow-with-deployment"],
+)
+def test_workflow_uses_environment_accepts_a_flow_mapping(
+    gh: FakeGh, snippet: str
+) -> None:
+    gh.configure(workflow=_JOB + snippet)
+    assert app.workflow_uses_environment("owner/repo", "main") is True
+
+
+def test_workflow_line_refusal_says_to_change_an_existing_key(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(workflow=_JOB + "    environment: production\n")
+    assert _env_only(gh, monkeypatch) == 1
+    assert "rather than adding a second one" in capsys.readouterr().err
+
+
+def test_environment_only_org_pat_does_not_mark_the_app_shared(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # An org-wide PAT says nothing about where this repo's App secrets live.
+    gh.configure(
+        org_visible_secrets=["SKILLS_UPDATE_TOKEN"],
+        repo_secrets=["SKILLS_UPDATE_APP_PRIVATE_KEY"],
+    )
+    assert _env_only(gh, monkeypatch, "acme/repo") == 0
+    out = capsys.readouterr().out
+    assert "a new private key" in out and "additional" not in out
+    assert "shared org secrets" not in out
+    assert "delete the old key" in out
+
+
+def test_ensure_environment_leaves_a_correct_environment_untouched(
+    gh: FakeGh,
+) -> None:
+    # A rerun must not PUT over rules an owner added by hand (required reviewers).
+    gh.configure(
+        env_existing={"protected_branches": False, "custom_branch_policies": True},
+        policies=[MAIN_POLICY],
+    )
+    app.ensure_environment("owner/repo", "main", private=False)
+    assert not any("PUT" in a and ENV_PATH in a for a in _argvs(gh))
+
+
+def test_ensure_environment_puts_when_the_policy_is_wrong(gh: FakeGh) -> None:
+    gh.configure(
+        env_existing={"protected_branches": True, "custom_branch_policies": False}
+    )
+    app.ensure_environment("owner/repo", "main", private=False)
+    assert any("PUT" in a and ENV_PATH in a for a in _argvs(gh))

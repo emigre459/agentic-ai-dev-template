@@ -92,6 +92,10 @@ _NO_ENVIRONMENTS_RE = re.compile(r"\(HTTP 404\)|not available", re.IGNORECASE)
 WORKFLOW_JOB = "skills-update"
 _KEY_RE = re.compile(r"^(?P<indent>[ ]*)(?P<key>[A-Za-z0-9_-]+):[ ]*(?P<value>.*)$")
 _NAME_VALUE_RE = re.compile(r"^([\"']?)skills-update\1[ ]*(?:#.*)?$")
+# The flow form, `environment: {name: skills-update, deployment: false}`.
+_FLOW_NAME_RE = re.compile(
+    r"^\{(?:.*,)?[ ]*name:[ ]*([\"']?)skills-update\1[ ]*(?:,.*)?\}[ ]*(?:#.*)?$"
+)
 CALLBACK_PATH = "/callback"
 # How long the listener waits for the person to review the page and click Create
 # before falling back to a pasted redirect URL.
@@ -716,6 +720,8 @@ def _job_uses_environment(text: str) -> bool:
     if env is None:
         return False
     index, value = env
+    if value.startswith("{"):
+        return _FLOW_NAME_RE.match(value) is not None
     if value and not value.startswith("#"):
         return _NAME_VALUE_RE.match(value) is not None
     name = _child(_block(body, index), "name")
@@ -748,18 +754,11 @@ def ensure_environment(repo: str, default_branch: str, *, private: bool) -> None
         branch (an extra rule widens who can mint the bot's token).
     """
     env_path = f"repos/{repo}/environments/{ENVIRONMENT}"
-    body = {
-        "deployment_branch_policy": {
-            "protected_branches": False,
-            "custom_branch_policies": True,
-        }
-    }
-    args = ["api", "-X", "PUT", env_path, "--input", "-"]
-    proc = _gh_proc(args, stdin_text=json.dumps(body))
-    if proc.returncode != 0:
-        if private and _NO_ENVIRONMENTS_RE.search(proc.stderr):
-            raise EnvironmentsUnavailable(_redact(proc.stderr.strip(), None))
-        _fail(args, proc)
+    wanted = {"protected_branches": False, "custom_branch_policies": True}
+    if _environment_policy(env_path) != wanted:
+        # PUT only when needed: a rerun must not rewrite rules an owner added by
+        # hand, such as required reviewers.
+        _put_environment(env_path, wanted, private=private)
     policies_path = f"{env_path}/deployment-branch-policies"
     try:
         listed = json.loads(_gh(["api", policies_path]))
@@ -797,6 +796,32 @@ def ensure_environment(repo: str, default_branch: str, *, private: bool) -> None
                 "type=branch",
             ]
         )
+
+
+def _environment_policy(env_path: str) -> dict[str, Any] | None:
+    """Return the environment's deployment branch policy, or None when unknown.
+
+    None covers a missing environment and any failed read: the PUT that follows
+    then creates it, or reports the real error.
+    """
+    proc = _gh_proc(["api", env_path, "--jq", ".deployment_branch_policy"])
+    if proc.returncode != 0:
+        return None
+    try:
+        policy = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return policy if isinstance(policy, dict) else None
+
+
+def _put_environment(env_path: str, policy: dict[str, Any], *, private: bool) -> None:
+    """Create or update the environment with ``policy`` (see ``ensure_environment``)."""
+    args = ["api", "-X", "PUT", env_path, "--input", "-"]
+    proc = _gh_proc(args, stdin_text=json.dumps({"deployment_branch_policy": policy}))
+    if proc.returncode != 0:
+        if private and _NO_ENVIRONMENTS_RE.search(proc.stderr):
+            raise EnvironmentsUnavailable(_redact(proc.stderr.strip(), None))
+        _fail(args, proc)
 
 
 def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str]]:
@@ -883,8 +908,9 @@ def _workflow_line_missing(repo: str, branch: str) -> SetupError:
     return SetupError(
         f"{WORKFLOW_PATH} on {repo}'s default branch {branch} doesn't run in the "
         f"{ENVIRONMENT} environment, so secrets stored there would break its nightly "
-        f"run. Add this line under its `skills-update:` job, merge that first, then "
-        f"rerun:\n    environment: {ENVIRONMENT}"
+        f"run. Add this line under its `skills-update:` job (if the job already has "
+        "an `environment:` key, change that key to this line rather than adding a "
+        f"second one), merge that first, then rerun:\n    environment: {ENVIRONMENT}"
     )
 
 
@@ -1302,6 +1328,14 @@ def _environment_only(args: argparse.Namespace) -> None:
     checked = _preflight(repo, want_root=False)
     environment, detail = _prepare_environment(repo, checked)
     if environment is None:
+        print(
+            "Environments aren't available here, so set the secrets at repo level "
+            "instead (each prompts or reads stdin):\n"
+            f"  - A PAT: gh secret set {PAT_SECRET_NAME} --repo {repo}\n"
+            f"  - A GitHub App: gh secret set {APP_CLIENT_ID_SECRET_NAME} --repo "
+            f"{repo} --body <client-id>, then gh secret set {APP_KEY_SECRET_NAME} "
+            f"--repo {repo} < the-key.pem"
+        )
         print(_gap_note(org_mode=False, environment=None, detail=detail))
         return
     repo_left, org_left = leftover_secrets(
@@ -1314,7 +1348,8 @@ def _environment_only(args: argparse.Namespace) -> None:
         if checked.owner_type == "Organization"
         else "https://github.com/settings/apps/<app-slug>"
     )
-    key = "an additional private key" if org_left else "a new private key"
+    app_shared = bool({APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME} & set(org_left))
+    key = "an additional private key" if app_shared else "a new private key"
     print(
         f"The {environment} environment of {repo} is ready: only the default branch "
         f"{checked.default_branch} can use it.\n"
@@ -1327,12 +1362,12 @@ def _environment_only(args: argparse.Namespace) -> None:
         f"gh secret set {APP_KEY_SECRET_NAME} {scope} < the-key.pem, then delete "
         "the downloaded file."
     )
-    if APP_KEY_SECRET_NAME in repo_left and not org_left:
+    if APP_KEY_SECRET_NAME in repo_left and not app_shared:
         print(
             "    Once the nightly run works, delete the old key on the App's page "
             "too: this script never kept it, so it can't be moved."
         )
-    if org_left:
+    if app_shared:
         print(
             "    The App's secrets are shared org secrets: keep the App's old key and "
             "the org secrets, other repos use them."

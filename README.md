@@ -120,7 +120,9 @@ THEN run, in order:
       `python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo "$TARGET_REPO" --environment-only`
       (it creates the `skills-update` environment), then
       `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo "$TARGET_REPO"`
-      (it prompts for the value; never put the token in argv). If the installed
+      (it prompts for the value; never put the token in argv). If the script says
+      the plan has no environments (a private repo on GitHub Free), drop
+      `--env skills-update`: it prints the repo-level command. If the installed
       script has no `--environment-only` (skills older than the release that added
       it), run `gh secret set SKILLS_UPDATE_TOKEN --repo "$TARGET_REPO"` instead,
       and move it after the next skills update (see "Moving repo-level secrets into
@@ -490,7 +492,7 @@ token and push as the bot (the skills-update lane trusts those pushes).
 | Secret | Effect |
 |--------|--------|
 | `SKILLS_UPDATE_APP_CLIENT_ID` + `SKILLS_UPDATE_APP_PRIVATE_KEY` | A GitHub App you install on the repo, with contents and pull requests: write. Recommended. Its pushes trigger the PR's CI normally. Set both: with only one of them set, the nightly run fails. Store the App's **Client ID** (a string like `Iv23li...`, on the App's settings page under "Client ID"), not the numeric App ID. |
-| `SKILLS_UPDATE_TOKEN` | A fine-grained personal access token with contents and pull requests: write on the repo. Its pushes trigger the PR's CI normally. Own it with a dedicated machine account, never a person: the lane trusts the token's login. Create the environment with the setup script's `--environment-only` (below), then set it with `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo <owner/name>`, which prompts for the value. |
+| `SKILLS_UPDATE_TOKEN` | A fine-grained personal access token with contents and pull requests: write on the repo. Its pushes trigger the PR's CI normally. Own it with a dedicated machine account, never a person: the lane trusts the token's login. Create the environment with the setup script's `--environment-only` (below), then set it with `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo <owner/name>`, which prompts for the value (without `--env skills-update` on a private repo on GitHub Free: the script says so). |
 
 With neither, the nightly run fails with an error that names the setup command. To
 create the App, run:
@@ -537,7 +539,10 @@ org level). The nightly run keeps working, but the gap stays open until they mov
    back, so they are re-set, not copied). For an App, copy its Client ID from the
    App's settings page and generate a new private key there; an App shared through
    org secrets gets an additional key, and its old key stays.
-4. Run "skills update" by hand to prove it, then remove the old copies with the
+4. Check that `gh secret list --env skills-update --repo <owner/name>` shows every
+   secret you use (a missing one silently falls back to its repo copy, so the run
+   below would still pass). Run "skills update" by hand to prove it, then remove
+   the old copies with the
    commands the script printed: `gh secret delete` for a repo secret, and taking
    the repo off a shared org secret's list (never deleting it, other repos use it).
 

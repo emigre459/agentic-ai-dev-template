@@ -87,6 +87,15 @@ Expected:
 
 Run the setup again with `--environment-only`. Expected: no new policy, and "is ready" in the output (the setup is idempotent).
 
+**Rerun keeps hand-added rules.** In Settings → Environments → skills-update, tick "Required reviewers" and add yourself. Then:
+
+```bash
+python3 "$SETUP" --repo "$REPO" --environment-only
+gh api "repos/$REPO/environments/skills-update" --jq '[.protection_rules[].type]'
+```
+
+Expected: the list still has `"required_reviewers"`. The script leaves an environment whose policy is already right alone. Remove the reviewer again before Check B, or B waits for your approval.
+
 ## 3. Check B: `main` mints the token
 
 ```bash
@@ -128,8 +137,9 @@ RUN=$(dispatch attacker); gh run view "$RUN" -R "$REPO"; steps "$RUN"
 ```
 
 Record which of these you see:
-- **Refused like Check C** (no steps ran): `deployment: false` keeps the branch rule, so we can switch to it and stop the nightly deployment records.
+- **Refused with the same annotation as Check C** (`Branch "attacker" is not allowed to deploy to skills-update due to environment protection rules.`): `deployment: false` keeps the branch rule, so we can switch to it and stop the nightly deployment records. "No steps ran" alone isn't enough: a workflow-file error also runs no steps, so check the annotation.
 - **Steps ran, and `Mint a GitHub App token: success`:** `deployment: false` bypasses the branch rule. We keep the default mode. (Delete this run's logs; nothing was pushed with the token.)
+- **Steps ran, but `Mint a GitHub App token: skipped`** (no secrets reached the job): it doesn't bypass the rule, but it doesn't refuse cleanly either. Send it back as is.
 
 ## 7. Check F: leftovers are reported, not deleted
 
@@ -153,7 +163,7 @@ This needs an account or org on the **Free** plan. If your personal account is P
 ```bash
 FREE_OWNER=<a Free-plan user or org you admin>
 FREE="$FREE_OWNER/skills-env-free-e2e"
-gh repo create "$FREE" --private --clone && cd skills-env-free-e2e && git symbolic-ref HEAD refs/heads/main
+cd ~ && gh repo create "$FREE" --private --clone && cd skills-env-free-e2e && git symbolic-ref HEAD refs/heads/main
 mkdir -p .github/workflows
 sed "s#uses: ./.github/actions/skills-update#uses: emigre459/agentic-ai-dev-template/.github/actions/skills-update@$BRANCH#" \
     "$T/.github/workflows/skills-update.yml" > .github/workflows/skills-update.yml
@@ -199,6 +209,7 @@ open "https://github.com/settings/apps"         # skills-env-e2e-skills-update >
 | B | `main`: Mint + Choose the token succeed | |
 | C | `attacker` branch refused before any step | |
 | D | no `environment:` line: Choose the token fails with the no-token error | |
-| E | `deployment: false` from `attacker`: refused, or steps ran? | |
+| 2b | rerunning `--environment-only` keeps a hand-added required reviewer | |
+| E | `deployment: false` from `attacker`: refused with Check C's annotation, or steps ran (Mint success / skipped)? | |
 | F | repo-level leftover listed with its delete command, nothing deleted | |
 | G | Free private: raw PUT error text; job still runs and reads the repo secret | |
