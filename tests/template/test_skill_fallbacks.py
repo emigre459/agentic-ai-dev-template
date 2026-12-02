@@ -7,6 +7,7 @@ skill's text or running another skill's scripts.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,152 @@ def test_no_rule_reads_of_other_skills(path: str, forbidden: str) -> None:
         Text that reads another skill's rules or names its scripts.
     """
     text = (_SKILLS / path).read_text(encoding="utf-8")
-    assert forbidden not in text, (
-        f"{path} still points at another skill ({forbidden!r}); state the rule here"
+    assert (
+        forbidden not in text
+    ), f"{path} still points at another skill ({forbidden!r}); state the rule here"
+
+
+# --- Orchestration fallbacks: every call to another skill says what to do without it ---
+
+FALLBACK_HEADING = "## When a called skill isn't installed"
+
+# Skill -> the sibling skills from this template it calls (invokes, runs, hands off to,
+# or does its work inside). ``superpowers:<name>`` calls are found automatically.
+CALLS: dict[str, tuple[str, ...]] = {
+    "build-from-issue": (
+        "resolve-pr-concerns",
+        "update-project-memory",
+        "explain-diff-merge-review",
+        "write-teaching-notebook",
+        "plan-issues",
+    ),
+    "resolve-pr-concerns": ("upgrade-deps",),
+    "upgrade-deps": ("resolve-pr-concerns", "build-from-issue"),
+    "plan-issues": (),
+}
+
+_SUPERPOWERS_RE = re.compile(r"superpowers:([a-z-]+)")
+_INSTALL_LINE = "npx skills add <source>#<ref> --skill"
+_RECOMMEND = "(recommend installing it)"
+
+
+def _skill_texts(skill: str) -> list[str]:
+    """Return the text of a skill's ``SKILL.md`` and every ``references/**/*.md``.
+
+    Parameters
+    ----------
+    skill : str
+        The skill's folder name.
+
+    Returns
+    -------
+    list[str]
+        The files' contents, ``SKILL.md`` first.
+    """
+    root = _SKILLS / skill
+    paths = [root / "SKILL.md", *sorted((root / "references").rglob("*.md"))]
+    return [path.read_text(encoding="utf-8") for path in paths if path.is_file()]
+
+
+def _superpowers_calls(skill: str) -> list[str]:
+    """Return every ``superpowers:<name>`` the skill mentions, sorted and unique."""
+    names = {m for text in _skill_texts(skill) for m in _SUPERPOWERS_RE.findall(text)}
+    return sorted(f"superpowers:{name}" for name in names)
+
+
+def _fallback_section(skill: str) -> str:
+    """Return the skill's fallback section, up to the next level-2 heading.
+
+    Parameters
+    ----------
+    skill : str
+        The skill's folder name.
+
+    Returns
+    -------
+    str
+        The section text, or an empty string when the skill has none.
+    """
+    text = (_SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+    start = text.find(FALLBACK_HEADING + "\n")
+    if start < 0:
+        return ""
+    body = text[start + len(FALLBACK_HEADING) :]
+    end = body.find("\n## ")
+    return body if end < 0 else body[:end]
+
+
+def _row(section: str, callee: str) -> str:
+    """Return the table row whose first cell names ``callee``."""
+    for line in section.splitlines():
+        if line.startswith("|") and f"`{callee}`" in line.split("|")[1]:
+            return line
+    return ""
+
+
+_CALL_PAIRS = [
+    (skill, callee)
+    for skill, siblings in sorted(CALLS.items())
+    for callee in (*siblings, *_superpowers_calls(skill))
+]
+
+
+@pytest.mark.parametrize(
+    ("skill", "callee"), _CALL_PAIRS, ids=[f"{s}-{c}" for s, c in _CALL_PAIRS]
+)
+def test_every_called_skill_has_a_fallback_row(skill: str, callee: str) -> None:
+    """Each skill a skill calls has a row saying what to do when it isn't installed.
+
+    Parameters
+    ----------
+    skill : str
+        The calling skill.
+    callee : str
+        A sibling skill name or a ``superpowers:<name>`` skill it calls.
+    """
+    section = _fallback_section(skill)
+    assert section, f"{skill}/SKILL.md has no {FALLBACK_HEADING!r} section"
+    assert _row(section, callee), (
+        f"{skill}'s fallback section has no row for `{callee}`; add one saying what "
+        "to do when it isn't installed"
     )
+
+
+@pytest.mark.parametrize("skill", sorted(CALLS))
+def test_fallback_sections_recommend_installing(skill: str) -> None:
+    """A section tells the user how to install what's missing.
+
+    Parameters
+    ----------
+    skill : str
+        The calling skill.
+    """
+    section = _fallback_section(skill)
+    assert section, f"{skill}/SKILL.md has no {FALLBACK_HEADING!r} section"
+    assert "isn't listed" in section, "say once what 'not installed' means"
+    if CALLS[skill]:
+        assert _INSTALL_LINE in section
+        assert "skills-lock.json" in section
+        for callee in CALLS[skill]:
+            assert _RECOMMEND in _row(
+                section, callee
+            ), f"{skill}'s `{callee}` row must end with {_RECOMMEND!r}"
+    if _superpowers_calls(skill):
+        assert "`superpowers` plugin" in section
+
+
+@pytest.mark.parametrize("skill", ["build-from-issue", "upgrade-deps"])
+def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) -> None:
+    """Without resolve-pr-concerns, a PR with an active reviewer is never merge-ready.
+
+    The final full review is that skill's job, so the fallback reports what was done
+    and names the comment that asks for the review.
+
+    Parameters
+    ----------
+    skill : str
+        A skill that hands its PR to ``resolve-pr-concerns``.
+    """
+    row = _row(_fallback_section(skill), "resolve-pr-concerns")
+    for phrase in ('"active": null', "final_review_comment", "final review not run"):
+        assert phrase in row, f"{skill}'s `resolve-pr-concerns` row lacks {phrase!r}"

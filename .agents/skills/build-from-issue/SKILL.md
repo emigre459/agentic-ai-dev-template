@@ -22,6 +22,27 @@ Orchestrator skill for taking a GitHub issue (typically brief) all the way to a 
 - Backstop discipline → `superpowers:verification-before-completion` (no completion claim without fresh evidence) and `superpowers:systematic-debugging` (when E2E or acceptance reveals a regression)
 - Stacked delivery (planned up front when the plan warrants it) → `references/stacked-prs.md` (when to stack, how to split, the plan's `## Stack` section, building, finalize) and GitHub's `gh stack` CLI extension, which the **user** installs
 
+## When a called skill isn't installed
+
+A called skill is missing when it isn't listed by the harness (or its folder is absent from the skills directory). Then do that step as its row says. For a missing skill from this template, tell the user how to get it: install it from the source and ref `skills-lock.json` records for this skill, `npx skills add <source>#<ref> --skill <name>` (the user runs it; this skill never installs tools). For a missing `superpowers:` skill, recommend installing the `superpowers` plugin in the harness (no command: plugin installs differ per harness).
+
+| Called skill | Without it |
+|---|---|
+| `superpowers:brainstorming` / `superpowers:writing-plans` | Write the spec and the plan yourself at the same paths, with the same approvals: approach picked, spec approved, plan approved. |
+| `superpowers:test-driven-development` | Per task: write the failing test, watch it fail, write the code, watch it pass. |
+| `superpowers:subagent-driven-development` | Execute the plan inline (Step 5b). |
+| `superpowers:using-git-worktrees` | `git worktree add` (or the harness's native worktree tool). |
+| `superpowers:finishing-a-development-branch` | Verify the suite, push, then `gh pr create` (on a stack, `gh stack push` and `gh stack submit`). |
+| `superpowers:verification-before-completion` | Back every completion claim with fresh command output. |
+| `superpowers:systematic-debugging` | Find the root cause before writing a fix. |
+| `superpowers:receiving-code-review` | Check each review comment against the code before implementing it; push back when it's wrong. |
+| `superpowers:requesting-code-review` | Dispatch a review subagent on the diff, or self-review the diff. |
+| `resolve-pr-concerns` | `gh pr checks --watch` to a terminal state; read every review thread and reply or fix; `gh pr view --json mergeStateStatus` must not be `CONFLICTING` / `DIRTY` (nor `BEHIND` under strict up-to-date rules). Then read `.github/pr-reviewer.json`: with `"active": null`, report merge-ready. With an active reviewer, stop short: report "CI green, threads handled, the reviewer's final review not run", name that adapter's `final_review_comment` for the user to post, and never claim merge-ready (recommend installing it). |
+| `update-project-memory` | Edit `AGENTS.md` directly and keep it lean: prefer a `.agents/rules/` rule (recommend installing it). |
+| `explain-diff-merge-review` | Skip the quiz and say so (recommend installing it). |
+| `write-teaching-notebook` | Skip the notebook and say so; the kit stands without it (recommend installing it). |
+| `plan-issues` | Create the cards with `gh issue create`, then nest and wire them per `references/kanban-conventions.md` §1–§3 (recommend installing it). |
+
 ## Workflow
 
 ```dot
