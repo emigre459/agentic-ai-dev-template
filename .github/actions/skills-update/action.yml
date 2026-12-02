@@ -14,7 +14,8 @@ inputs:
       The action replaces the checkout's persisted git credentials with it, so the
       push is made as this token's identity. It needs contents: write and
       pull-requests: write. Only the push and the PR step see it: the
-      `npx skills` steps run with the job's own github.token instead.
+      `npx skills` steps run with the job's own github.token instead. Nothing
+      writes with that token, so the calling job needs only contents: read.
     required: true
   branch:
     description: Branch the update is committed on, rebuilt from base every run.
@@ -59,8 +60,8 @@ runs:
         git fetch origin "$BRANCH" || echo "No existing $BRANCH on origin"
         git checkout -B "$BRANCH" "origin/$BASE"
 
-    # The third-party `npx skills` steps get the job's own token (enough to
-    # read public sources), never `inputs.token`: a PAT or App token must not
+    # The third-party `npx skills` steps get the job's own token (read-only,
+    # enough to read public sources), never `inputs.token`: a PAT or App token must not
     # reach third-party code. Only the push-credential step and the PR helper
     # below see `inputs.token`.
     - name: Bump tag-pinned skills to their newest releases

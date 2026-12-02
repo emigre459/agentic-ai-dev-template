@@ -171,3 +171,13 @@ def test_readme_staying_up_to_date_has_no_github_token_fallback() -> None:
     assert "| neither |" not in section
     assert "never merges itself" not in section
     assert "ci-workflow" not in section
+
+
+def test_readme_adopting_says_recopy_the_workflow() -> None:
+    """A skills update never rewrites skills-update.yml: consumers recopy it."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    start = readme.index("### Adopting the kit in an existing repo")
+    end = readme.index("## The drift check")
+    section = " ".join(readme[start:end].split())
+    assert "recopy" in section
+    assert "contents: read" in section

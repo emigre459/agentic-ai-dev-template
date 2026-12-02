@@ -558,6 +558,14 @@ The first is the nightly update. Copy `.github/workflows/skills-update.yml` from
 template at that tag and change its one `uses: ./.github/actions/skills-update` line to
 `uses: emigre459/agentic-ai-dev-template/.github/actions/skills-update@vX.Y.Z`.
 
+A skills update never rewrites this workflow, in an adopting repo or in one made
+from the template, so a change to it reaches you only when you recopy it. When
+you move to a newer tag, recopy `skills-update.yml` from that tag and redo the
+`uses:` edit. Recopy at the first release after v0.4.1: it adds the
+`environment:` block (see "Moving repo-level secrets into the environment") and
+drops the job's own token to `contents: read`, because every write goes through
+the App or PAT token. One recopy picks up both.
+
 The second is the drift check, a job in your CI workflow. Name it `skills drift`, so
 it can be a required check:
 

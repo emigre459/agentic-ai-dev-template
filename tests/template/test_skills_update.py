@@ -1116,10 +1116,9 @@ def test_update_workflow_triggers_and_permissions() -> None:
     (entry,) = wf["on"]["schedule"]
     assert len(str(entry["cron"]).split()) == 5
     (job,) = wf["jobs"].values()
-    assert job["permissions"] == {
-        "contents": "write",
-        "pull-requests": "write",
-    }
+    # The job token only reads (checkout, fetch, the npx steps); the App/PAT
+    # token passed as the action's `token` input does every write (#99).
+    assert job["permissions"] == {"contents": "read"}
     assert wf["env"]["DISABLE_TELEMETRY"] == "1"
     assert wf["concurrency"] == {"group": "skills-update", "cancel-in-progress": False}
 

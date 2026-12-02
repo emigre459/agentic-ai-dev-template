@@ -49,9 +49,11 @@ jobs:
     environment:
       name: skills-update
       deployment: false
+    # The job's own token only reads: checkout, the fetches and the third-party
+    # `npx skills` steps. Every write (push, PR, auto-merge) uses the App or PAT
+    # token passed as the action's `token` input.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,7 +76,7 @@ jobs:
       # Secrets are handed to exactly one step each and never put in job or workflow
       # env. The token chosen below goes to the action's `token` input, which only
       # its push-credential and PR steps see; its third-party `npx skills` steps
-      # run with the job's own github.token. This probe sees the secrets and writes
+      # run with the job's own github.token, which is read-only. This probe sees the secrets and writes
       # only booleans (an unset secret is ""). Half an App is a misconfiguration:
       # the run fails rather than quietly falling back to another token.
       - name: Detect configured secrets
