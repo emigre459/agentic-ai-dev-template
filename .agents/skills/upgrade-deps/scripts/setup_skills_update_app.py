@@ -838,6 +838,37 @@ def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str
     )
 
 
+def environment_secrets(repo: str) -> list[str]:
+    """Return the skills-update secrets already set in ``repo``'s environment.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``.
+
+    Returns
+    -------
+    list[str]
+        The names in ``SECRET_NAMES`` order; other secrets are ignored.
+
+    Raises
+    ------
+    SetupError
+        The list could not be read.
+    """
+    out = _gh(
+        [
+            "api",
+            "--paginate",
+            f"repos/{repo}/environments/{ENVIRONMENT}/secrets",
+            "--jq",
+            ".secrets[].name",
+        ]
+    )
+    present = {line.strip() for line in out.splitlines() if line.strip()}
+    return [n for n in SECRET_NAMES if n in present]
+
+
 def move_steps(
     repo: str,
     repo_id: int,
@@ -1297,21 +1328,54 @@ def _environment_only(args: argparse.Namespace) -> None:
         if checked.owner_type == "Organization"
         else "https://github.com/settings/apps/<app-slug>"
     )
-    app_shared = bool({APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME} & set(org_left))
+    app_names = {APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME}
+    app_shared = bool(app_names & set(org_left))
     key = "an additional private key" if app_shared else "a new private key"
     print(
         f"The {environment} environment of {repo} is ready: only the default branch "
-        f"{checked.default_branch} can use it.\n"
-        "Put the secrets in it (each `gh secret set` prompts or reads stdin; never "
-        "put a token in argv):\n"
-        f"  - A PAT: gh secret set {PAT_SECRET_NAME} {scope}\n"
-        f"  - A GitHub App: copy its Client ID from {settings}, run "
-        f"gh secret set {APP_CLIENT_ID_SECRET_NAME} {scope} --body <client-id>, "
-        f"generate {key} on the same page, run "
-        f"gh secret set {APP_KEY_SECRET_NAME} {scope} < the-key.pem, then delete "
-        "the downloaded file."
+        f"{checked.default_branch} can use it."
     )
-    if APP_KEY_SECRET_NAME in repo_left and not app_shared:
+    try:
+        have = set(environment_secrets(repo))
+    except SetupError as exc:
+        have = set()
+        print(
+            f"Couldn't check which secrets are already set ({exc}); "
+            f"gh secret list {scope} shows them."
+        )
+    if have:
+        names = ", ".join(n for n in SECRET_NAMES if n in have)
+        print(f"Already set in the environment: {names}.")
+    client_cmd = f"gh secret set {APP_CLIENT_ID_SECRET_NAME} {scope} --body <client-id>"
+    key_cmd = f"gh secret set {APP_KEY_SECRET_NAME} {scope} < the-key.pem"
+    key_step_shown = False
+    if PAT_SECRET_NAME in have or app_names <= have:
+        print("Nothing to set.")
+    elif APP_KEY_SECRET_NAME in have:
+        # Half an App fails the run until the other half is set; a PAT is beside
+        # the point, so only the missing half is shown.
+        print(
+            f"Set the App's other secret: copy its Client ID from {settings}, then "
+            f"run {client_cmd}."
+        )
+    elif APP_CLIENT_ID_SECRET_NAME in have:
+        print(
+            f"Set the App's other secret: generate {key} on {settings}, run "
+            f"{key_cmd}, then delete the downloaded file."
+        )
+        key_step_shown = True
+    else:
+        print(
+            "Put the secrets in it (each `gh secret set` prompts or reads stdin; never "
+            "put a token in argv):\n"
+            f"  - A PAT: gh secret set {PAT_SECRET_NAME} {scope}\n"
+            f"  - A GitHub App: copy its Client ID from {settings}, run {client_cmd}, "
+            f"generate {key} on the same page, run {key_cmd}, then delete the "
+            "downloaded file."
+        )
+        key_step_shown = True
+    # The old key is only worth deleting once a new one replaced it here.
+    if key_step_shown and APP_KEY_SECRET_NAME in repo_left and not app_shared:
         print(
             "    Once the nightly run works, delete the old key on the App's page "
             "too: this script never kept it, so it can't be moved."

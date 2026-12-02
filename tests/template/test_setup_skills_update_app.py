@@ -87,6 +87,13 @@ if args[:1] == ["api"] and "/contents/.github/workflows/" in path:
         sys.exit(1)
     print(base64.b64encode(cfg.get("workflow", WORKFLOW).encode()).decode())
     sys.exit(0)
+if args[:1] == ["api"] and path.endswith("/environments/skills-update/secrets"):
+    if cfg.get("env_secrets_error"):
+        sys.stderr.write(cfg["env_secrets_error"] + "\n")
+        sys.exit(1)
+    for name in cfg.get("env_secrets", []):
+        print(name)
+    sys.exit(0)
 if args[:1] == ["api"] and path.endswith("/environments/skills-update") and method == "GET":
     if cfg.get("env_existing") is None:
         sys.stderr.write(not_found)
@@ -1367,6 +1374,101 @@ def test_environment_only_no_leftovers_prints_no_warning(
     out = capsys.readouterr().out
     assert "remove the copies" not in out
     assert app.LEFTOVER_WARNING not in out
+
+
+_PAT_STEP = "gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo owner/repo"
+_KEY_STEP = (
+    "gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --env skills-update "
+    "--repo owner/repo < the-key.pem"
+)
+_CLIENT_STEP = "--body <client-id>"
+
+
+def test_environment_secrets_lists_known_names_in_order(gh: FakeGh) -> None:
+    gh.configure(env_secrets=[PAT, "OTHER", CLIENT_ID])
+    assert app.environment_secrets("owner/repo") == [CLIENT_ID, PAT]
+
+
+@pytest.mark.parametrize(
+    "present",
+    [[PAT], [CLIENT_ID, KEY], [PAT, CLIENT_ID]],
+    ids=["pat", "app", "pat+half"],
+)
+def test_environment_only_all_set_says_nothing_to_set(
+    present: list[str],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(env_secrets=present)
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Already set in the environment: " in out
+    assert all(name in out for name in present)
+    assert "Nothing to set." in out
+    assert "gh secret set" not in out
+
+
+def test_environment_only_half_app_prints_only_the_missing_key_step(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(env_secrets=[CLIENT_ID])
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert _KEY_STEP in out
+    assert _PAT_STEP not in out
+    assert _CLIENT_STEP not in out
+    assert "Nothing to set." not in out
+
+
+def test_environment_only_half_app_prints_only_the_missing_client_id_step(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(env_secrets=[KEY])
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert _CLIENT_STEP in out
+    assert "< the-key.pem" not in out
+    assert _PAT_STEP not in out
+
+
+def test_environment_only_none_set_prints_both_options(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert _PAT_STEP in out and _KEY_STEP in out and _CLIENT_STEP in out
+    assert "Already set" not in out
+
+
+def test_environment_only_unreadable_env_secrets_prints_full_steps(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(env_secrets_error="gh: HTTP 403")
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Couldn't check which secrets are already set" in out
+    assert _PAT_STEP in out and _KEY_STEP in out and _CLIENT_STEP in out
+
+
+def test_environment_only_key_already_set_skips_the_old_key_note(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(env_secrets=[CLIENT_ID, KEY], repo_secrets=[KEY])
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "gh secret delete SKILLS_UPDATE_APP_PRIVATE_KEY --repo owner/repo" in out
+    assert "delete the old key" not in out
 
 
 # --- Checkpoint review fixes ---------------------------------------------------------
