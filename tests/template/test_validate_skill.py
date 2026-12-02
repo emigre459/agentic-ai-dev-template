@@ -174,16 +174,20 @@ def test_the_skills_own_repo_relative_path_passes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "sentence",
+    ("sentence", "exit_code"),
     [
-        "Open source / closed source tools differ.",
-        "This is the source docs/notes.md for it.",
-        "Use the source ../other-skill/SKILL.md as background.",
+        ("Open source / closed source tools differ.", 0),
+        ("This is the source docs/notes.md for it.", 0),
+        # Not a command, but a pointer into another skill: the pointer check fails it.
+        ("Use the source ../other-skill/SKILL.md as background.", 1),
     ],
 )
-def test_source_in_prose_is_not_a_command(tmp_path: Path, sentence: str) -> None:
+def test_source_in_prose_is_not_a_command(
+    tmp_path: Path, sentence: str, exit_code: int
+) -> None:
     skill = make_skill(tmp_path, "my-skill", sentence)
-    _, results = run_validator(skill, tmp_path)
+    code, results = run_validator(skill, tmp_path)
+    assert code == exit_code, results
     assert levels(results, EXTERNAL_CHECK) == ["PASS"]
 
 
@@ -253,11 +257,12 @@ def test_a_sibling_skill_md_pointer_fails(tmp_path: Path) -> None:
     assert "../resolve-pr-concerns" in message
 
 
-def test_another_skills_dir_placeholder_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("spelling", ["skill dir", "skill-dir"])
+def test_another_skills_dir_placeholder_fails(tmp_path: Path, spelling: str) -> None:
     other = make_skill(
         tmp_path / "a",
         "my-skill",
-        "```\npython3 <resolve-pr-concerns skill dir>/scripts/x.py\n```\n",
+        f"```\npython3 <resolve-pr-concerns {spelling}>/scripts/x.py\n```\n",
     )
     _, results = run_validator(other, tmp_path)
     assert levels(results, POINTER_CHECK) == ["FAIL"]
@@ -265,11 +270,41 @@ def test_another_skills_dir_placeholder_fails(tmp_path: Path) -> None:
     own = make_skill(
         tmp_path / "b",
         "my-skill",
-        "```\npython3 <my-skill skill dir>/scripts/x.py\n```\n",
+        f"```\npython3 <my-skill {spelling}>/scripts/x.py\n```\n",
     )
     code, results = run_validator(own, tmp_path)
     assert code == 0, results
     assert levels(results, POINTER_CHECK) == ["PASS"]
+
+
+@pytest.mark.parametrize(
+    "pointer",
+    [
+        "${CLAUDE_SKILL_DIR}/../other/scripts/x.py",
+        "<skill-dir>/../other/SKILL.md",
+        "$SKILL_DIR/../other/SKILL.md",
+        "./../other/SKILL.md",
+        ".agents/skills/my-skill/../other/SKILL.md",
+    ],
+)
+def test_a_parent_path_after_the_skill_root_fails(tmp_path: Path, pointer: str) -> None:
+    skill = make_skill(tmp_path, "my-skill", f"Background: `{pointer}`.")
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1, pointer
+    assert levels(results, POINTER_CHECK) == ["FAIL"], pointer
+    message = next(r["message"] for r in results if r["check"] == POINTER_CHECK)
+    assert "leaves the skill folder" in message
+
+
+def test_a_skills_folder_without_a_trailing_slash_fails(tmp_path: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        "my-skill",
+        "Read `.agents/skills/other` for background, or .claude/skills/other).",
+    )
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1
+    assert levels(results, POINTER_CHECK) == ["FAIL"]
 
 
 def test_allowed_tools_is_scanned(tmp_path: Path) -> None:
@@ -330,6 +365,8 @@ def test_a_reference_file_may_point_at_its_own_skill_root(tmp_path: Path) -> Non
         "List them with `gh api repos/<owner>/<repo>/issues`.",
         "Skills live in `.agents/skills/<name>/`.",
         "Normalised URLs: https://example.com/a/../b/ resolves to /b/.",
+        "Make a sibling worktree with `git worktree add ../wt main`.",
+        "This skill is `.agents/skills/my-skill`; `<my-skill skill-dir>/../my-skill/x`.",
         (
             "Skills live in the canonical `.agents/skills/` dir, read via the "
             "`.claude/skills` symlink (`.claude/skills/`), and the project."

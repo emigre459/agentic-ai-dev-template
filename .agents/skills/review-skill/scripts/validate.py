@@ -821,11 +821,19 @@ def check_external_script_references(skill_dir: Path, body: str) -> None:
         record(cat, check, PASS)
 
 
-# A run of `../` at a path start (not inside `.../` or a URL) and the name it
-# lands on: `../other/SKILL.md` -> ("../", "other").
-_PARENT_POINTER_RE = re.compile(r"(?<![\w.:/])((?:\.\./)+)([A-Za-z0-9_][\w.-]*)/?")
-# `<other-skill skill dir>`: a placeholder for a named skill's folder.
-_NAMED_SKILL_DIR_RE = re.compile(r"<([A-Za-z0-9][\w-]*) skill dir>")
+# A run of `../` and the folder it lands on (`../other/SKILL.md` -> "../",
+# "other"), either at a path start (not inside `.../` or a URL) or right after a
+# skill-root prefix: `${VAR}/`, `$VAR/`, `<skill-dir>/`, `./` or `skills/<name>/`.
+_PARENT_POINTER_RE = re.compile(
+    r"(?:(?<![\w.:/])|(?P<root>\$\{[^}\s]*\}/|\$\w+/|<[^<>\n]*>/|(?<![\w./])\./"
+    r"|skills/[^/\s`]+/))"
+    r"(?P<dots>(?:\.\./)+)(?P<name>[A-Za-z0-9_][\w.-]*)/"
+)
+# A `skills/<name>` folder in prose, with or without a trailing slash; the name
+# ends at `/`, whitespace, a backtick, a quote, `)` or `]`.
+_SKILLS_FOLDER_RE = re.compile(r"(?:^|/)skills/([^/\s`)\]'\"]+)")
+# `<other-skill skill dir>` / `<other-skill skill-dir>`: a named skill's folder.
+_NAMED_SKILL_DIR_RE = re.compile(r"<([A-Za-z0-9][\w-]*) skill[ -]dir>")
 # A web URL: a path inside one points at another project, not a local folder.
 _URL_RE = re.compile(r"https?://[^\s)\]>`'\"]+")
 
@@ -833,13 +841,16 @@ _URL_RE = re.compile(r"https?://[^\s)\]>`'\"]+")
 def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[str]:
     """Return every pointer in ``text`` into a folder other than this skill's.
 
-    Three shapes count: a ``../`` path at a path start whose lexical
-    resolution from ``source_dir`` leaves ``skill_dir`` (``../other/SKILL.md``);
-    a ``skills/<name>/`` segment naming another skill
-    (``.agents/skills/other/``, ``.claude/skills/other/``); and a
-    ``<<name> skill dir>`` placeholder naming another skill. Segments holding a
-    placeholder or glob (``.agents/skills/<name>/``) are generic, not pointers,
-    and a web URL (another project's skill on GitHub) is skipped.
+    Three shapes count. A ``../<name>/`` path that leaves ``skill_dir``: at a
+    path start it is read against ``source_dir`` (as is ``./../<name>/``);
+    after a skill-root prefix (``${CLAUDE_SKILL_DIR}/``, ``$SKILL_DIR/``,
+    ``<skill-dir>/``, ``.agents/skills/<own name>/``) the prefix is dropped and
+    it is read against ``skill_dir``. A ``skills/<name>`` folder naming another
+    skill, with or without a trailing slash (``.agents/skills/other``,
+    ``.claude/skills/other/``). And a ``<<name> skill dir>`` or
+    ``<<name> skill-dir>`` placeholder naming another skill. Folder names
+    holding a placeholder or glob (``.agents/skills/<name>/``) are generic, not
+    pointers, and a web URL (another project's skill on GitHub) is skipped.
 
     Parameters
     ----------
@@ -860,14 +871,24 @@ def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[
     text = _URL_RE.sub(" ", text)
     offenders: list[str] = []
     for match in _PARENT_POINTER_RE.finditer(text):
-        dots, name = match.group(1), match.group(2)
-        if not _lexically_inside(skill_dir, os.path.join(source_dir, dots + name)):
-            offenders.append(f"{dots}{name}/ (outside this skill)")
-    for match in _SKILLS_SEGMENT_RE.finditer(text):
-        name = match.group(1)
-        if name in own_names or any(c in name for c in _PLACEHOLDER_CHARS):
+        root, dots, name = match.group("root"), match.group("dots"), match.group("name")
+        base = source_dir
+        if root and root != "./":
+            if (
+                root.startswith("skills/")
+                and root[len("skills/") : -1] not in own_names
+            ):
+                continue  # another skill's folder: the skills/<name> scan reports it
+            base = skill_dir
+        if not _lexically_inside(skill_dir, os.path.join(base, dots + name)):
+            offenders.append(f"{root or ''}{dots}{name}/ (leaves the skill folder)")
+    for match in _SKILLS_FOLDER_RE.finditer(text):
+        name = match.group(1).rstrip(".,;:")
+        if not name or name in own_names:
             continue
-        offenders.append(f"skills/{name}/ (another skill's folder)")
+        if any(c in name for c in _PLACEHOLDER_CHARS):
+            continue
+        offenders.append(f"skills/{name} (another skill's folder)")
     for match in _NAMED_SKILL_DIR_RE.finditer(text):
         if match.group(1) not in own_names:
             offenders.append(f"{match.group(0)} (another skill's folder)")
@@ -913,8 +934,9 @@ def check_cross_skill_pointers(skill_dir: Path, body: str, fm: dict[str, str]) -
             cat,
             check,
             FAIL,
-            "Point only inside this skill; name other skills in prose: "
-            + "; ".join(offenders),
+            "Point only inside this skill; name other skills in prose (a path "
+            "that leaves the skill folder counts as a pointer into another "
+            "skill): " + "; ".join(offenders),
         )
     else:
         record(cat, check, PASS)
