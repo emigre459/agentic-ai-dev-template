@@ -1313,7 +1313,7 @@ PAT = "SKILLS_UPDATE_TOKEN"
 
 
 def _warning_placement(out: str, command: str, after: str) -> None:
-    """The warning prints once, unbulleted, after ``command`` and before ``after``."""
+    """Check the warning prints once, unbulleted, after ``command``, before ``after``."""
     assert out.count(app.LEFTOVER_WARNING) == 1
     lines = out.splitlines()
     at = next(i for i, line in enumerate(lines) if app.LEFTOVER_WARNING in line)
