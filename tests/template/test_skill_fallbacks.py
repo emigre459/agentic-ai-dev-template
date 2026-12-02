@@ -194,3 +194,22 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
     row = _row(_fallback_section(skill), "resolve-pr-concerns")
     for phrase in ('"active": null', "final_review_comment", "final review not run"):
         assert phrase in row, f"{skill}'s `resolve-pr-concerns` row lacks {phrase!r}"
+
+
+# --- The agent rule that states the line, and its AGENTS.md pointer ---
+
+_RULE = _REPO / ".agents" / "rules" / "shared" / "skills-stand-alone.md"
+
+
+def test_rule_states_the_line_and_is_routed() -> None:
+    """The skills-stand-alone rule exists, scoped to skills, and AGENTS.md routes to it."""
+    assert _RULE.is_file(), "add .agents/rules/shared/skills-stand-alone.md"
+    text = _RULE.read_text(encoding="utf-8")
+    assert text.startswith("---\n"), "the rule needs frontmatter"
+    frontmatter, _, body = text[4:].partition("\n---\n")
+    assert re.search(r"^description: \S", frontmatter, re.MULTILINE)
+    assert 'appliesTo: ".agents/skills/**"' in frontmatter
+    for phrase in ("npx skills add", "skills update", "review-skill", "## Why"):
+        assert phrase in body, f"the rule's body lacks {phrase!r}"
+    agents_md = (_REPO / "AGENTS.md").read_text(encoding="utf-8")
+    assert ".agents/rules/shared/skills-stand-alone.md" in agents_md
