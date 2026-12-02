@@ -117,9 +117,14 @@ THEN run, in order:
       retrying: App names are unique.
     - On PAT: the user makes a fine-grained PAT on a dedicated machine account,
       never a person, with contents and pull requests: write on the repo. Run
-      `gh secret set SKILLS_UPDATE_TOKEN --repo "$TARGET_REPO"` (it prompts for
-      the value; never put the token in argv), then write the lane file with the
-      machine account's login:
+      `python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo "$TARGET_REPO" --environment-only`
+      (it creates the `skills-update` environment), then
+      `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo "$TARGET_REPO"`
+      (it prompts for the value; never put the token in argv). If the installed
+      script has no `--environment-only` (skills older than the release that added
+      it), run `gh secret set SKILLS_UPDATE_TOKEN --repo "$TARGET_REPO"` instead,
+      and move it after the next skills update (see "Moving repo-level secrets into
+      the environment"). Then write the lane file with the machine account's login:
       `printf '{"branch": "skills-update", "authors": ["%s"]}\n' "<machine-login>" > .github/skills-update-lane.json`.
     - On later, say the nightly run fails until a secret is set, and give the
       command.
@@ -325,7 +330,9 @@ newest push on the branch, per GitHub's repository activity log), and touch only
 else, such as a skill that follows a branch, any other path, or anyone else's PR,
 still needs the owner and the review. A push to the branch by anyone else, the
 Update branch button included, takes the PR out of the lane until the bot pushes a
-fresh head. CI still runs.
+fresh head. CI still runs. "Pushed by the bot" holds because the bot's token can
+only be minted on the default branch: its secrets live in the `skills-update`
+environment (see "Staying up to date").
 
 The file names the PR's author:
 
@@ -473,13 +480,17 @@ titled "Update agent skills" from the `skills-update` branch, labeled `dependenc
   newer CLI reaches you with the next release of the kit.
 
 Which identity opens the PR decides whether its CI runs, so the workflow needs one
-of these as a repository secret (the workflow has no `GITHUB_TOKEN` fallback, because
-pushes made with that token do not trigger CI):
+of these secrets (the workflow has no `GITHUB_TOKEN` fallback, because pushes made
+with that token do not trigger CI). They are **environment secrets** of the
+`skills-update` environment, which only the default branch may use: the workflow's
+job says `environment: skills-update`. A repo or org secret would reach a modified
+copy of the workflow run from anyone's branch, which could then mint the bot's
+token and push as the bot (the skills-update lane trusts those pushes).
 
 | Secret | Effect |
 |--------|--------|
 | `SKILLS_UPDATE_APP_CLIENT_ID` + `SKILLS_UPDATE_APP_PRIVATE_KEY` | A GitHub App you install on the repo, with contents and pull requests: write. Recommended. Its pushes trigger the PR's CI normally. Set both: with only one of them set, the nightly run fails. Store the App's **Client ID** (a string like `Iv23li...`, on the App's settings page under "Client ID"), not the numeric App ID. |
-| `SKILLS_UPDATE_TOKEN` | A fine-grained personal access token with contents and pull requests: write on the repo. Its pushes trigger the PR's CI normally. Own it with a dedicated machine account, never a person: the lane trusts the token's login. Set it with `gh secret set SKILLS_UPDATE_TOKEN --repo <owner/name>`, which prompts for the value. |
+| `SKILLS_UPDATE_TOKEN` | A fine-grained personal access token with contents and pull requests: write on the repo. Its pushes trigger the PR's CI normally. Own it with a dedicated machine account, never a person: the lane trusts the token's login. Create the environment with the setup script's `--environment-only` (below), then set it with `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo <owner/name>`, which prompts for the value. |
 
 With neither, the nightly run fails with an error that names the setup command. To
 create the App, run:
@@ -488,18 +499,47 @@ create the App, run:
 python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo owner/repo
 ```
 
+It first creates the `skills-update` environment, limited to the default branch,
+and checks that the default branch's `skills-update.yml` runs in it (it stops and
+shows the line to add if not). Then it opens GitHub's own pages and you click
+Create, then Install. It stores the secrets in the environment (the key never
+touches disk), lists any copies still at repo or org level with the commands to
+remove them, and writes `.github/skills-update-lane.json` for the App's bot login,
+which you commit (`--no-lane` skips it). For a personal repo only the repo's owner
+can run it. To confirm the install, run "skills update" by hand from the Actions
+tab. `--environment-only` creates the environment and prints how to put a PAT or an
+existing App's secrets in it, without making an App.
+
 Add `--org <org>` for an org-owned repo (a private App can only be installed on the
-account that owns it); `--org-secrets` sets the secrets once for the org, and
+account that owns it). `--org-secrets` sets the secrets once for the org, and
 `--existing-app <slug>` adds another of the org's repos to that App and its org
-secrets (a personal repo needs its own App, or a PAT). It opens GitHub's own pages
-and you click Create, then Install. It stores the secrets (the key never touches
-disk), and writes `.github/skills-update-lane.json` for the App's bot login, which
-you commit (`--no-lane` skips it). For a personal repo only the repo's owner can run
-it. To confirm the install, run "skills update" by hand from the Actions tab.
+secrets (a personal repo needs its own App, or a PAT). Org secrets can't be limited
+to a branch, so those two options leave the gap above open; the script says so.
+
+Environments in a **private** repo need GitHub Pro, Team or Enterprise. On GitHub
+Free the script falls back to repo-level secrets and says the gap stays open there.
 
 On public repositories, GitHub disables scheduled workflows after 60 days without
 repository activity (private repositories are not affected). If the nightly PR stops
 appearing, open the Actions tab, pick "skills update" and re-enable it.
+
+### Moving repo-level secrets into the environment
+
+A repo set up before the environment existed has its secrets at repo level (or at
+org level). The nightly run keeps working, but the gap stays open until they move:
+
+1. Make sure the default branch's `.github/workflows/skills-update.yml` has
+   `environment: skills-update` under its `skills-update:` job (merge that first:
+   a skills update never changes this workflow).
+2. Run the setup script with `--environment-only`. It creates the environment and
+   prints the exact steps for this repo.
+3. Set each secret again with `--env skills-update` (secret values can't be read
+   back, so they are re-set, not copied). For an App, copy its Client ID from the
+   App's settings page and generate a new private key there; an App shared through
+   org secrets gets an additional key, and its old key stays.
+4. Run "skills update" by hand to prove it, then remove the old copies with the
+   commands the script printed: `gh secret delete` for a repo secret, and taking
+   the repo off a shared org secret's list (never deleting it, other repos use it).
 
 ### Adopting the kit in an existing repo
 
@@ -525,7 +565,8 @@ it can be a required check:
       - uses: emigre459/agentic-ai-dev-template/.github/actions/skills-drift@vX.Y.Z
 ```
 
-Give the copied workflow a secret to open the PR with (see "Staying up to date"):
+Keep the copied workflow's `environment: skills-update` line: its secrets live in
+that environment. Give it a secret to open the PR with (see "Staying up to date"):
 
 ```bash
 python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo owner/repo

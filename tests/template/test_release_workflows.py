@@ -441,6 +441,11 @@ def test_readme_covers_install_pin_update_telemetry_release() -> None:
         "#v",
         "SKILLS_UPDATE_TOKEN",
         "SKILLS_UPDATE_APP_CLIENT_ID",
+        # #97: the secrets live in a default-branch-only environment.
+        "environment: skills-update",
+        "--environment-only",
+        "gh secret set SKILLS_UPDATE_TOKEN --env skills-update",
+        "Moving repo-level secrets into the environment",
         "skills drift",
         "release.yml",
         "skills-update",
