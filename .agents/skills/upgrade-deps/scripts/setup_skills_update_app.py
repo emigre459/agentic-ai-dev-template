@@ -88,15 +88,10 @@ WORKFLOW_PATH = ".github/workflows/skills-update.yml"
 # (GitHub Free). Only this error falls back to repo-level secrets; any other failure
 # stops the script, so a paid repo never quietly keeps the branch gap open.
 _NO_ENVIRONMENTS_RE = re.compile(r"\(HTTP 404\)|not available", re.IGNORECASE)
-# The job's `environment: skills-update`, as a string (bare or quoted, optionally
-# commented after) or as a mapping whose `name` is skills-update.
-_ENVIRONMENT_LINE_RE = re.compile(
-    r"^[ \t]+environment:[ \t]*(?:"
-    r"([\"']?)skills-update\1[ \t]*(?:#.*)?"
-    r"|(?:#.*)?\n[ \t]+name:[ \t]*([\"']?)skills-update\2[ \t]*(?:#.*)?"
-    r")$",
-    re.MULTILINE,
-)
+# The workflow's job that must run in the environment.
+WORKFLOW_JOB = "skills-update"
+_KEY_RE = re.compile(r"^(?P<indent>[ ]*)(?P<key>[A-Za-z0-9_-]+):[ ]*(?P<value>.*)$")
+_NAME_VALUE_RE = re.compile(r"^([\"']?)skills-update\1[ ]*(?:#.*)?$")
 CALLBACK_PATH = "/callback"
 # How long the listener waits for the person to review the page and click Create
 # before falling back to a pasted redirect URL.
@@ -124,6 +119,21 @@ class SetupError(SystemExit):
     It is a ``SystemExit`` so a helper used on its own still ends the process with
     the message; ``main`` catches it and returns 1. Messages never hold the key.
     """
+
+
+class EnvironmentsUnavailable(Exception):
+    """The plan has no environments for this private repo (GitHub Free).
+
+    Attributes
+    ----------
+    detail : str
+        What GitHub said, for the warning (never holds a secret: the call sends
+        none).
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
 
 
 class AppCredentials(NamedTuple):
@@ -650,10 +660,69 @@ def workflow_uses_environment(repo: str, default_branch: str) -> bool:
         text = base64.b64decode(proc.stdout).decode("utf-8")
     except (ValueError, UnicodeDecodeError):
         raise SetupError(f"couldn't read {WORKFLOW_PATH} on {repo}") from None
-    return _ENVIRONMENT_LINE_RE.search(text) is not None
+    return _job_uses_environment(text)
 
 
-def ensure_environment(repo: str, default_branch: str, *, private: bool) -> bool:
+def _yaml_lines(text: str) -> list[tuple[int, str]]:
+    """Return (indent, content) for each meaningful line: no blanks or comments."""
+    out = []
+    for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        content = raw.lstrip(" ")
+        if content and not content.startswith("#"):
+            out.append((len(raw) - len(content), raw))
+    return out
+
+
+def _block(lines: list[tuple[int, str]], start: int) -> list[tuple[int, str]]:
+    """Return the lines nested under ``lines[start]`` (more indented than it)."""
+    indent = lines[start][0]
+    body = []
+    for line in lines[start + 1 :]:
+        if line[0] <= indent:
+            break
+        body.append(line)
+    return body
+
+
+def _child(lines: list[tuple[int, str]], key: str) -> tuple[int, str] | None:
+    """Find ``key`` among the top level of ``lines``; return (index, value)."""
+    if not lines:
+        return None
+    top = lines[0][0]
+    for i, (indent, raw) in enumerate(lines):
+        match = _KEY_RE.match(raw)
+        if indent == top and match and match["key"] == key:
+            return i, match["value"].strip()
+    return None
+
+
+def _job_uses_environment(text: str) -> bool:
+    """Whether the workflow's ``skills-update`` job has ``environment: skills-update``.
+
+    A small, stdlib-only reading of the block structure: the key must sit directly
+    under ``jobs.skills-update`` (not another job, a step or a ``run:`` block), as a
+    string or as a mapping whose ``name`` is skills-update.
+    """
+    lines = _yaml_lines(text)
+    jobs = _child(lines, "jobs")
+    if jobs is None:
+        return False
+    job_lines = _block(lines, jobs[0])
+    job = _child(job_lines, WORKFLOW_JOB)
+    if job is None:
+        return False
+    body = _block(job_lines, job[0])
+    env = _child(body, "environment")
+    if env is None:
+        return False
+    index, value = env
+    if value and not value.startswith("#"):
+        return _NAME_VALUE_RE.match(value) is not None
+    name = _child(_block(body, index), "name")
+    return name is not None and _NAME_VALUE_RE.match(name[1]) is not None
+
+
+def ensure_environment(repo: str, default_branch: str, *, private: bool) -> None:
     """Create the skills-update environment, limited to the default branch.
 
     It sets a custom deployment branch policy (never "protected branches only",
@@ -669,14 +738,11 @@ def ensure_environment(repo: str, default_branch: str, *, private: bool) -> bool
     private : bool
         Whether the repo is private: only then can the plan lack environments.
 
-    Returns
-    -------
-    bool
-        True when the environment is in place; False when the repo is private and
-        GitHub says its plan has no environments (GitHub Free).
-
     Raises
     ------
+    EnvironmentsUnavailable
+        The repo is private and GitHub says its plan has no environments (GitHub
+        Free): the caller falls back to repo-level secrets.
     SetupError
         Any other failure, or the environment allows something besides the default
         branch (an extra rule widens who can mint the bot's token).
@@ -692,7 +758,7 @@ def ensure_environment(repo: str, default_branch: str, *, private: bool) -> bool
     proc = _gh_proc(args, stdin_text=json.dumps(body))
     if proc.returncode != 0:
         if private and _NO_ENVIRONMENTS_RE.search(proc.stderr):
-            return False
+            raise EnvironmentsUnavailable(_redact(proc.stderr.strip(), None))
         _fail(args, proc)
     policies_path = f"{env_path}/deployment-branch-policies"
     try:
@@ -731,7 +797,6 @@ def ensure_environment(repo: str, default_branch: str, *, private: bool) -> bool
                 "type=branch",
             ]
         )
-    return True
 
 
 def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str]]:
@@ -799,8 +864,11 @@ def move_steps(
     steps = [f"gh secret delete {name} --repo {repo}" for name in repo_left]
     steps += [
         f"gh api -X DELETE orgs/{org}/actions/secrets/{name}/repositories/{repo_id}"
-        f"  (takes {repo} off the org secret; never delete the org secret itself or "
-        "the App's old key: other repos may use them)"
+        f"  (takes {repo} off the org secret; that works when its visibility is "
+        "`selected`. For `all` or `private` visibility, GitHub refuses (409): switch "
+        f"it to `selected` with the other repos that use it, leaving out {repo}, or "
+        "delete it if only this repo used it. Never delete an org secret, or the "
+        "App's old key, that other repos still use)"
         for name in org_left
     ]
     if steps:
@@ -989,7 +1057,7 @@ def _preflight(repo: str, *, want_root: bool) -> Preflight:
     if not isinstance(repo_id, int) or isinstance(repo_id, bool):
         raise SetupError(f"couldn't read {repo}'s id from gh")
     default_branch = info.get("default_branch")
-    if not isinstance(default_branch, str) or not _BRANCH_RE.match(default_branch):
+    if not isinstance(default_branch, str) or not default_branch:
         raise SetupError(f"couldn't read {repo}'s default branch from gh")
     return Preflight(
         owner_type=str(info.get("owner_type")),
@@ -1192,20 +1260,24 @@ def _recovery(
     )
 
 
-def _prepare_environment(repo: str, checked: Preflight) -> str | None:
+def _prepare_environment(repo: str, checked: Preflight) -> tuple[str | None, str]:
     """Create the environment and check the workflow uses it.
 
-    Returns the environment's name, or None when the plan has no environments for
-    this private repo (the secrets then stay at repo level, as before).
+    Returns the environment's name and "", or None and GitHub's reason when the plan
+    has no environments for this private repo (the secrets then stay at repo level,
+    as before). It creates the environment before the workflow check: on a plan
+    without environments the workflow line doesn't matter.
     """
-    if not ensure_environment(repo, checked.default_branch, private=checked.private):
-        return None
+    try:
+        ensure_environment(repo, checked.default_branch, private=checked.private)
+    except EnvironmentsUnavailable as exc:
+        return None, exc.detail
     if not workflow_uses_environment(repo, checked.default_branch):
         raise _workflow_line_missing(repo, checked.default_branch)
-    return ENVIRONMENT
+    return ENVIRONMENT, ""
 
 
-def _gap_note(org_mode: bool, environment: str | None) -> str | None:
+def _gap_note(org_mode: bool, environment: str | None, detail: str = "") -> str | None:
     """Say when the secrets can still be read from any branch, or None."""
     if org_mode:
         return (
@@ -1219,7 +1291,7 @@ def _gap_note(org_mode: bool, environment: str | None) -> str | None:
             "The secrets are repo-level: this account's plan has no environments for "
             "private repos, so a workflow on any branch can read them and mint the "
             "bot's token. GitHub Pro, Team or Enterprise (or a public repo) closes "
-            "that: then rerun this."
+            f"that: then rerun this. (GitHub said: {detail or 'no detail'})"
         )
     return None
 
@@ -1228,9 +1300,9 @@ def _environment_only(args: argparse.Namespace) -> None:
     """Create the environment and print how to put the secrets in it; no App."""
     repo: str = args.repo
     checked = _preflight(repo, want_root=False)
-    environment = _prepare_environment(repo, checked)
+    environment, detail = _prepare_environment(repo, checked)
     if environment is None:
-        print(_gap_note(org_mode=False, environment=None))
+        print(_gap_note(org_mode=False, environment=None, detail=detail))
         return
     repo_left, org_left = leftover_secrets(
         repo, org_owned=checked.owner_type == "Organization"
@@ -1281,6 +1353,7 @@ def _run(args: argparse.Namespace) -> None:
     checked = _preflight(repo, want_root=not args.no_lane)
     done: list[str] = []
     environment: str | None = None
+    detail = ""
     org_mode = bool(args.org_secrets or args.existing_app)
     if args.existing_app:
         slug = args.existing_app
@@ -1294,7 +1367,7 @@ def _run(args: argparse.Namespace) -> None:
         _check_owner(repo, checked.owner_type, args.org, args.org_secrets)
         if not args.org_secrets:
             # Before the clicks: a failure here costs nothing on GitHub.
-            environment = _prepare_environment(repo, checked)
+            environment, detail = _prepare_environment(repo, checked)
         client_id_name = APP_CLIENT_ID_SECRET_NAME
         if args.org_secrets and org_secret_exists(args.org, client_id_name):
             raise SetupError(
@@ -1349,15 +1422,29 @@ def _run(args: argparse.Namespace) -> None:
         lane_changed = write_lane_file(checked.root / LANE_FILE, author, args.branch)
         state = "added" if lane_changed else "already lists"
         done.append(f"{LANE_FILE} {state} {author}.")
-    gap = _gap_note(org_mode, environment)
+    gap = _gap_note(org_mode, environment, detail)
     if gap:
         done.append(gap)
     leftovers: list[str] = []
     if environment:
-        repo_left, org_left = leftover_secrets(
-            repo, org_owned=checked.owner_type == "Organization"
-        )
-        leftovers = move_steps(repo, checked.repo_id, args.org, repo_left, org_left)
+        # The App exists by now: a failed read-only check must not abort (a rerun
+        # would make a second App), so it becomes a Next line instead.
+        try:
+            repo_left, org_left = leftover_secrets(
+                repo, org_owned=checked.owner_type == "Organization"
+            )
+        except SetupError as exc:
+            leftovers = [
+                (
+                    "couldn't check for copies of the secrets outside the "
+                    f"environment ({exc}). Check by hand: gh api --paginate "
+                    f"repos/{repo}/actions/secrets --jq '.secrets[].name' (and "
+                    ".../actions/organization-secrets for an org repo), and remove "
+                    "any SKILLS_UPDATE_* copy there: it keeps the gap open."
+                )
+            ]
+        else:
+            leftovers = move_steps(repo, checked.repo_id, args.org, repo_left, org_left)
     print("\nDone:")
     for line in done:
         print(f"  - {line}")

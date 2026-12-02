@@ -101,6 +101,9 @@ if args[:1] == ["api"] and "/deployment-branch-policies" in path:
 if args[:1] == ["api"] and (
     path.endswith("/actions/secrets") or path.endswith("/actions/organization-secrets")
 ):
+    if cfg.get("secrets_list_error"):
+        sys.stderr.write(cfg["secrets_list_error"] + "\n")
+        sys.exit(1)
     key = "repo_secrets" if path.endswith("/actions/secrets") else "org_visible_secrets"
     for name in cfg.get(key, []):
         print(name)
@@ -903,7 +906,7 @@ def _policy_posts(gh: FakeGh) -> list[list[str]]:
 def test_ensure_environment_creates_it_with_a_default_branch_policy(
     gh: FakeGh,
 ) -> None:
-    assert app.ensure_environment("owner/repo", "main", private=False) is True
+    app.ensure_environment("owner/repo", "main", private=False)
     put = next(c for c in gh.calls() if ENV_PATH in c["argv"] and "PUT" in c["argv"])
     assert put["argv"] == ["api", "-X", "PUT", ENV_PATH, "--input", "-"]
     assert json.loads(put["stdin"]) == {
@@ -917,14 +920,14 @@ def test_ensure_environment_creates_it_with_a_default_branch_policy(
 
 
 def test_ensure_environment_names_a_non_main_default_branch(gh: FakeGh) -> None:
-    assert app.ensure_environment("owner/repo", "trunk", private=False) is True
+    app.ensure_environment("owner/repo", "trunk", private=False)
     (post,) = _policy_posts(gh)
     assert "name=trunk" in post
 
 
 def test_ensure_environment_is_idempotent(gh: FakeGh) -> None:
     gh.configure(policies=[MAIN_POLICY])
-    assert app.ensure_environment("owner/repo", "main", private=False) is True
+    app.ensure_environment("owner/repo", "main", private=False)
     assert _policy_posts(gh) == []
 
 
@@ -957,7 +960,9 @@ def test_ensure_environment_public_failure_raises(gh: FakeGh) -> None:
 
 def test_ensure_environment_private_plan_limit_falls_back(gh: FakeGh) -> None:
     gh.configure(env_put_error="gh: Not Found (HTTP 404)")
-    assert app.ensure_environment("owner/repo", "main", private=True) is False
+    with pytest.raises(app.EnvironmentsUnavailable) as exc:
+        app.ensure_environment("owner/repo", "main", private=True)
+    assert "HTTP 404" in exc.value.detail
     assert not any(POLICIES_PATH in a for a in _argvs(gh))
 
 
@@ -1115,6 +1120,7 @@ def test_main_private_free_plan_falls_back_to_repo_secrets(
     out = capsys.readouterr().out
     assert "any branch" in out
     assert "Pro, Team or Enterprise" in out
+    assert "gh: Not Found (HTTP 404)" in out  # the evidence, not just the verdict
 
 
 def test_main_paid_private_env_failure_stops_before_the_app(
@@ -1294,3 +1300,85 @@ def test_environment_only_pat_leftover_mentions_no_app_key(
     out = capsys.readouterr().out
     assert "gh secret delete SKILLS_UPDATE_TOKEN --repo owner/repo" in out
     assert "delete the old key" not in out
+
+
+# --- Checkpoint review fixes ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        # Another job uses the environment; skills-update doesn't.
+        (
+            "jobs:\n  other:\n    environment: skills-update\n"
+            "  skills-update:\n    runs-on: ubuntu-latest\n"
+        ),
+        # The text sits inside a run block.
+        (
+            "jobs:\n  skills-update:\n    steps:\n      - run: |\n"
+            "          environment: skills-update\n"
+        ),
+        # An empty environment with a sibling name key.
+        "jobs:\n  skills-update:\n    environment:\n    name: skills-update\n",
+    ],
+    ids=["other-job", "run-block", "sibling-name"],
+)
+def test_workflow_uses_environment_only_counts_the_skills_update_job(
+    gh: FakeGh, workflow: str
+) -> None:
+    gh.configure(workflow=workflow)
+    assert app.workflow_uses_environment("owner/repo", "main") is False
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        _JOB.replace("\n", "\r\n") + "    environment: skills-update\r\n",
+        _JOB + "    environment:\n      url: https://x\n      name: skills-update\n",
+        "jobs:\n    skills-update:\n        runs-on: x\n        environment: skills-update\n",
+        "jobs:\n  other:\n    runs-on: x\n"
+        + _JOB[len("jobs:\n") :]
+        + "    environment: skills-update\n",
+    ],
+    ids=["crlf", "url-before-name", "four-space-indent", "second-job"],
+)
+def test_workflow_uses_environment_accepts_more_real_shapes(
+    gh: FakeGh, workflow: str
+) -> None:
+    gh.configure(workflow=workflow)
+    assert app.workflow_uses_environment("owner/repo", "main") is True
+
+
+def test_move_steps_explain_non_selected_org_secrets() -> None:
+    steps = "\n".join(
+        app.move_steps("acme/repo", 777, "acme", [], ["SKILLS_UPDATE_TOKEN"])
+    )
+    assert "orgs/acme/actions/secrets/SKILLS_UPDATE_TOKEN/repositories/777" in steps
+    assert "selected" in steps
+    assert "all" in steps and "private" in steps
+
+
+def test_main_leftover_check_failure_still_finishes(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The App already exists at that point: a failed read-only check must not
+    # abort (a rerun would make a second App).
+    gh.configure(secrets_list_error="gh: Server Error (HTTP 502)")
+    assert _create(gh, tmp_path, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Commit .github/skills-update-lane.json" in out
+    assert "couldn't check" in out
+    assert "repos/owner/repo/actions/secrets" in out
+
+
+def test_preflight_accepts_an_unusual_default_branch_in_org_modes(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gh.configure(default_branch="release+v2@main")
+    argv = ["--repo", "acme/repo", "--org", "acme", "--org-secrets", "--no-browser"]
+    assert _create(gh, tmp_path, monkeypatch, argv) == 0
