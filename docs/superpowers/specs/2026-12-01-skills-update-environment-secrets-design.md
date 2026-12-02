@@ -326,3 +326,14 @@ environment:
 ```
 
 The setup script's refusal suggests that block. Its workflow check still accepts the short form too, which works with deployment records. The kit's Check E now checks that the short form is refused the same way.
+
+## Amendment — 2026-12-01 (live kit Check G: no Free-private fallback)
+
+Check G ran on a private repo of a **GitHub Free** personal account (`emigre459`, confirmed under Settings → Billing). Contrary to GitHub's docs:
+- the environment PUT succeeded;
+- the default-branch rule was added;
+- `gh secret set --env` worked;
+- the job ran on `main`;
+- an `attacker` branch was refused with the Check C annotation.
+
+The Free-private fallback (repo-level secrets on a guessed plan-limit error) was therefore never triggered, and its error match was a guess. The user chose to **remove it and fail closed**: if GitHub refuses to create the environment, the script stops with GitHub's error and never puts the secrets at repo level. This replaces the read-back decision "GitHub Free private repos fall back to repo secrets with a warning". `Preflight.private`, `EnvironmentsUnavailable` and `_NO_ENVIRONMENTS_RE` are gone, and the README drops the Free-private claim. A Free *org* was not tested; if one refuses, the error says so.

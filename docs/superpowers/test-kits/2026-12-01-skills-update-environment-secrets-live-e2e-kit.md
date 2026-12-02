@@ -6,14 +6,14 @@ This proves on real GitHub what the unit tests can't:
 - a run from any other branch can't: the environment refuses it, or, with the line removed, there's no secret;
 - whether `deployment: false` still enforces the branch rule (it decides whether we switch modes);
 - leftover repo-level secrets are reported, not deleted;
-- **required before merge:** what happens on a private repo of a **GitHub Free** account.
+- a private repo of a **GitHub Free** account gets the environment and enforces it. GitHub's docs say it can't; the first run on 2026-12-01 showed it does.
 
 It takes about 20 minutes and two browser clicks (Create, Install). Everything happens in throwaway repos you delete at the end.
 
 **Pass criterion:**
 - Check B's token step succeeds on `main`.
 - Checks C and D get no token.
-- Check G shows a job whose `environment:` names `skills-update` still runs on a Free private repo and reads its repo-level secret.
+- Check G: a Free private repo creates the environment, and refuses the `attacker` branch the same way as Check C.
 
 The update action itself fails later in these runs, because the scratch repo has no skills to update. That's expected: every check reads the **"Choose the token"** step, or whether the job started at all.
 
@@ -161,7 +161,7 @@ Expected:
 
 Then run the printed delete command.
 
-## 8. Check G (required): a private repo on GitHub Free
+## 8. Check G: a private repo on GitHub Free
 
 This needs an account or org on the **Free** plan. If your personal account is Pro, create a free org at https://github.com/account/organizations/new (Free plan) and use it as the owner. With an org owner, pass `--org <org>` to the script.
 
@@ -185,16 +185,17 @@ gh api "repos/$FREE/environments/skills-update/deployment-branch-policies" ; ech
 gh secret set SKILLS_UPDATE_TOKEN --env skills-update -R "$FREE" --body not-a-real-token ; echo "exit=$?"
 ```
 
-**Send back:** the raw output of all three `gh` calls (the PUT's error text is what `_NO_ENVIRONMENTS_RE` must match), and the script's output.
+Expected: the PUT and the policy list succeed (`exit=0`, one `branch main` rule), the script says the environment "is ready", and `gh secret set --env` succeeds. (If GitHub ever refuses instead, the script stops with GitHub's error: there is no fallback to repo secrets.)
 
-Then check that a job whose `environment:` names `skills-update` still runs there and reads a repo secret:
+Then check the rule is enforced there:
 
 ```bash
-gh secret set SKILLS_UPDATE_TOKEN -R "$FREE" --body not-a-real-token
-REPO="$FREE"; RUN=$(dispatch main); gh run view "$RUN" -R "$REPO"; steps "$RUN"
+REPO="$FREE"
+git switch -qc attacker && git commit -q --allow-empty -m attacker && git push -q -u origin attacker
+RUN=$(dispatch attacker); gh run view "$RUN" -R "$REPO"
 ```
 
-Expected (what the design assumes): the job runs, and `Choose the token: success` (it picked the repo-level dummy). A later step fails on the dummy token. **If the job is refused or never starts, stop and tell me:** the workflow's shape has to change before merge.
+Expected: refused with the same annotation as Check C. Result on 2026-12-01 (`emigre459`, GitHub Free): environment created, secrets set, `attacker` refused. So the script's planned Free-private fallback was removed.
 
 ## 9. Clean up
 
@@ -217,4 +218,4 @@ open "https://github.com/settings/apps"         # skills-env-e2e-skills-update >
 | 2b | rerunning `--environment-only` keeps a hand-added required reviewer | |
 | E | short form `environment: skills-update` from `attacker`: refused with Check C's annotation | |
 | F | repo-level leftover listed with its delete command, nothing deleted | |
-| G | Free private: raw PUT error text; job still runs and reads the repo secret | |
+| G | Free private: environment created, `--env` secret set, `attacker` refused like C | |

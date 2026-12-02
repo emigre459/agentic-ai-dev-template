@@ -914,7 +914,7 @@ def _policy_posts(gh: FakeGh) -> list[list[str]]:
 def test_ensure_environment_creates_it_with_a_default_branch_policy(
     gh: FakeGh,
 ) -> None:
-    app.ensure_environment("owner/repo", "main", private=False)
+    app.ensure_environment("owner/repo", "main")
     put = next(c for c in gh.calls() if ENV_PATH in c["argv"] and "PUT" in c["argv"])
     assert put["argv"] == ["api", "-X", "PUT", ENV_PATH, "--input", "-"]
     assert json.loads(put["stdin"]) == {
@@ -928,14 +928,14 @@ def test_ensure_environment_creates_it_with_a_default_branch_policy(
 
 
 def test_ensure_environment_names_a_non_main_default_branch(gh: FakeGh) -> None:
-    app.ensure_environment("owner/repo", "trunk", private=False)
+    app.ensure_environment("owner/repo", "trunk")
     (post,) = _policy_posts(gh)
     assert "name=trunk" in post
 
 
 def test_ensure_environment_is_idempotent(gh: FakeGh) -> None:
     gh.configure(policies=[MAIN_POLICY])
-    app.ensure_environment("owner/repo", "main", private=False)
+    app.ensure_environment("owner/repo", "main")
     assert _policy_posts(gh) == []
 
 
@@ -944,7 +944,7 @@ def test_ensure_environment_refuses_an_extra_policy(gh: FakeGh) -> None:
         policies=[MAIN_POLICY, {"id": 7, "name": "release/*", "type": "branch"}]
     )
     with pytest.raises(app.SetupError) as exc:
-        app.ensure_environment("owner/repo", "main", private=False)
+        app.ensure_environment("owner/repo", "main")
     message = str(exc.value)
     assert "release/*" in message
     assert POLICIES_PATH + "/7" in message
@@ -957,30 +957,32 @@ def test_ensure_environment_refuses_a_tag_policy_named_like_the_branch(
     # A tag rule named "main" is not the branch rule; it widens who can deploy.
     gh.configure(policies=[{"id": 3, "name": "main", "type": "tag"}])
     with pytest.raises(app.SetupError):
-        app.ensure_environment("owner/repo", "main", private=False)
+        app.ensure_environment("owner/repo", "main")
 
 
 def test_ensure_environment_public_failure_raises(gh: FakeGh) -> None:
     gh.configure(env_put_error="gh: Not Found (HTTP 404)")
     with pytest.raises(app.SetupError):
-        app.ensure_environment("owner/repo", "main", private=False)
+        app.ensure_environment("owner/repo", "main")
 
 
-def test_ensure_environment_private_plan_limit_falls_back(gh: FakeGh) -> None:
+def test_ensure_environment_failure_on_a_private_repo_fails_closed(gh: FakeGh) -> None:
+    # Live check G (#97): a GitHub Free private repo gets the environment too, so a
+    # failed PUT is never read as "no environments on this plan": it stops, with
+    # GitHub's own error, instead of quietly keeping repo-level secrets.
     gh.configure(env_put_error="gh: Not Found (HTTP 404)")
-    with pytest.raises(app.EnvironmentsUnavailable) as exc:
-        app.ensure_environment("owner/repo", "main", private=True)
-    assert "HTTP 404" in exc.value.detail
+    with pytest.raises(app.SetupError) as exc:
+        app.ensure_environment("owner/repo", "main")
+    assert "HTTP 404" in str(exc.value)
     assert not any(POLICIES_PATH in a for a in _argvs(gh))
+    assert not hasattr(app, "EnvironmentsUnavailable")
 
 
-def test_ensure_environment_private_other_failure_raises(gh: FakeGh) -> None:
-    # A paid private repo hitting a permission error or a 5xx must not quietly fall
-    # back to repo-level secrets.
+def test_ensure_environment_other_failures_raise(gh: FakeGh) -> None:
     for error in ("gh: Forbidden (HTTP 403)", "gh: Server Error (HTTP 502)"):
         gh.configure(env_put_error=error)
         with pytest.raises(app.SetupError):
-            app.ensure_environment("owner/repo", "main", private=True)
+            app.ensure_environment("owner/repo", "main")
 
 
 _JOB = "jobs:\n  skills-update:\n    runs-on: ubuntu-latest\n"
@@ -1045,11 +1047,10 @@ def test_leftover_secrets_skips_org_lookup_for_a_personal_repo(gh: FakeGh) -> No
     assert not any(any("organization-secrets" in x for x in a) for a in _argvs(gh))
 
 
-def test_preflight_reads_default_branch_and_visibility(gh: FakeGh) -> None:
-    gh.configure(default_branch="trunk", private=True)
+def test_preflight_reads_the_default_branch(gh: FakeGh) -> None:
+    gh.configure(default_branch="trunk")
     checked = app._preflight("owner/repo", want_root=False)
     assert checked.default_branch == "trunk"
-    assert checked.private is True
 
 
 def _create(
@@ -1111,24 +1112,18 @@ def test_main_refuses_when_the_workflow_lacks_the_environment(
     assert _secret_sets(gh) == []
 
 
-def test_main_private_free_plan_falls_back_to_repo_secrets(
+def test_main_environment_failure_stops_before_the_app(
     gh: FakeGh,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # No environments on the plan: the workflow line doesn't matter either.
-    gh.configure(
-        private=True, env_put_error="gh: Not Found (HTTP 404)", workflow_missing=True
-    )
-    assert _create(gh, tmp_path, monkeypatch) == 0
-    for argv in _secret_sets(gh):
-        assert "--env" not in argv
-        assert argv[-2:] == ["--repo", "owner/repo"]
-    out = capsys.readouterr().out
-    assert "any branch" in out
-    assert "Pro, Team or Enterprise" in out
-    assert "gh: Not Found (HTTP 404)" in out  # the evidence, not just the verdict
+    gh.configure(private=True, env_put_error="gh: Not Found (HTTP 404)")
+    assert _create(gh, tmp_path, monkeypatch) == 1
+    err = capsys.readouterr().err
+    assert "gh: Not Found (HTTP 404)" in err
+    assert not any("/app-manifests/" in x for a in _argvs(gh) for x in a)
+    assert _secret_sets(gh) == []
 
 
 def test_main_paid_private_env_failure_stops_before_the_app(
@@ -1276,22 +1271,16 @@ def test_environment_only_refuses_org_flags(
     assert "--environment-only can't be used with" in capsys.readouterr().err
 
 
-def test_environment_only_private_free_plan_says_so(
+def test_environment_only_environment_failure_stops(
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     gh.configure(private=True, env_put_error="gh: Not Found (HTTP 404)")
-    assert _env_only(gh, monkeypatch) == 0
-    out = capsys.readouterr().out
-    assert "any branch" in out and "Pro, Team or Enterprise" in out
-    assert "--env skills-update" not in out
-    # Say what to run instead: the repo-level commands.
-    assert "gh secret set SKILLS_UPDATE_TOKEN --repo owner/repo" in out
-    assert (
-        "gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --repo owner/repo < the-key.pem"
-        in out
-    )
+    assert _env_only(gh, monkeypatch) == 1
+    captured = capsys.readouterr()
+    assert "HTTP 404" in captured.err
+    assert "gh secret set" not in captured.out
 
 
 def test_environment_only_refuses_without_the_workflow_line(
@@ -1451,7 +1440,7 @@ def test_ensure_environment_leaves_a_correct_environment_untouched(
         env_existing={"protected_branches": False, "custom_branch_policies": True},
         policies=[MAIN_POLICY],
     )
-    app.ensure_environment("owner/repo", "main", private=False)
+    app.ensure_environment("owner/repo", "main")
     assert not any("PUT" in a and ENV_PATH in a for a in _argvs(gh))
 
 
@@ -1459,5 +1448,5 @@ def test_ensure_environment_puts_when_the_policy_is_wrong(gh: FakeGh) -> None:
     gh.configure(
         env_existing={"protected_branches": True, "custom_branch_policies": False}
     )
-    app.ensure_environment("owner/repo", "main", private=False)
+    app.ensure_environment("owner/repo", "main")
     assert any("PUT" in a and ENV_PATH in a for a in _argvs(gh))

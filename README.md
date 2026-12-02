@@ -120,9 +120,7 @@ THEN run, in order:
       `python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo "$TARGET_REPO" --environment-only`
       (it creates the `skills-update` environment), then
       `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo "$TARGET_REPO"`
-      (it prompts for the value; never put the token in argv). If the script says
-      the plan has no environments (a private repo on GitHub Free), drop
-      `--env skills-update`: it prints the repo-level command. If the installed
+      (it prompts for the value; never put the token in argv). If the installed
       script has no `--environment-only` (skills older than the release that added
       it), run `gh secret set SKILLS_UPDATE_TOKEN --repo "$TARGET_REPO"` instead,
       and move it after the next skills update (see "Moving repo-level secrets into
@@ -494,7 +492,7 @@ token and push as the bot (the skills-update lane trusts those pushes).
 | Secret | Effect |
 |--------|--------|
 | `SKILLS_UPDATE_APP_CLIENT_ID` + `SKILLS_UPDATE_APP_PRIVATE_KEY` | A GitHub App you install on the repo, with contents and pull requests: write. Recommended. Its pushes trigger the PR's CI normally. Set both: with only one of them set, the nightly run fails. Store the App's **Client ID** (a string like `Iv23li...`, on the App's settings page under "Client ID"), not the numeric App ID. |
-| `SKILLS_UPDATE_TOKEN` | A fine-grained personal access token with contents and pull requests: write on the repo. Its pushes trigger the PR's CI normally. Own it with a dedicated machine account, never a person: the lane trusts the token's login. Create the environment with the setup script's `--environment-only` (below), then set it with `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo <owner/name>`, which prompts for the value (without `--env skills-update` on a private repo on GitHub Free: the script says so). |
+| `SKILLS_UPDATE_TOKEN` | A fine-grained personal access token with contents and pull requests: write on the repo. Its pushes trigger the PR's CI normally. Own it with a dedicated machine account, never a person: the lane trusts the token's login. Create the environment with the setup script's `--environment-only` (below), then set it with `gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo <owner/name>`, which prompts for the value. |
 
 With neither, the nightly run fails with an error that names the setup command. To
 create the App, run:
@@ -520,8 +518,10 @@ account that owns it). `--org-secrets` sets the secrets once for the org, and
 secrets (a personal repo needs its own App, or a PAT). Org secrets can't be limited
 to a branch, so those two options leave the gap above open; the script says so.
 
-Environments in a **private** repo need GitHub Pro, Team or Enterprise. On GitHub
-Free the script falls back to repo-level secrets and says the gap stays open there.
+Private repos get the environment too, on GitHub Free as well (GitHub's docs say
+otherwise; a live test showed a Free account's private repo creates it, keeps its
+secrets and refuses other branches). If GitHub ever refuses to create it, the
+script stops with GitHub's error rather than putting the secrets at repo level.
 
 On public repositories, GitHub disables scheduled workflows after 60 days without
 repository activity (private repositories are not affected). If the nightly PR stops

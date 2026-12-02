@@ -37,9 +37,9 @@ Why the environment: anyone with write access can run a modified copy of the
 workflow from their own branch. A repo or org secret reaches that run, so it could
 mint the bot's token and push as the bot. An environment secret reaches only runs on
 the default branch. Org secrets can't be limited that way, so ``--org-secrets`` and
-``--existing-app`` leave that gap open (the summary says so). On GitHub Free a
-private repo has no environments: the script falls back to repo secrets and says
-the gap stays open.
+``--existing-app`` leave that gap open (the summary says so). If GitHub refuses to
+create the environment, the script stops with GitHub's error: it never falls back to
+repo secrets (a live test showed a GitHub Free private repo gets the environment).
 
 The install confirmation is read from stdin; at end of input (an agent's background
 run) the summary says the install was not confirmed and how to check it.
@@ -84,10 +84,6 @@ SECRET_NAMES = (APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME, PAT_SECRET_NAME)
 # the default branch, so a workflow run from any other branch gets no token.
 ENVIRONMENT = "skills-update"
 WORKFLOW_PATH = ".github/workflows/skills-update.yml"
-# What GitHub says when the account's plan has no environments for a private repo
-# (GitHub Free). Only this error falls back to repo-level secrets; any other failure
-# stops the script, so a paid repo never quietly keeps the branch gap open.
-_NO_ENVIRONMENTS_RE = re.compile(r"\(HTTP 404\)|not available", re.IGNORECASE)
 # The workflow's job that must run in the environment.
 WORKFLOW_JOB = "skills-update"
 _KEY_RE = re.compile(r"^(?P<indent>[ ]*)(?P<key>[A-Za-z0-9_-]+):[ ]*(?P<value>.*)$")
@@ -123,21 +119,6 @@ class SetupError(SystemExit):
     It is a ``SystemExit`` so a helper used on its own still ends the process with
     the message; ``main`` catches it and returns 1. Messages never hold the key.
     """
-
-
-class EnvironmentsUnavailable(Exception):
-    """The plan has no environments for this private repo (GitHub Free).
-
-    Attributes
-    ----------
-    detail : str
-        What GitHub said, for the warning (never holds a secret: the call sends
-        none).
-    """
-
-    def __init__(self, detail: str) -> None:
-        super().__init__(detail)
-        self.detail = detail
 
 
 class AppCredentials(NamedTuple):
@@ -728,7 +709,7 @@ def _job_uses_environment(text: str) -> bool:
     return name is not None and _NAME_VALUE_RE.match(name[1]) is not None
 
 
-def ensure_environment(repo: str, default_branch: str, *, private: bool) -> None:
+def ensure_environment(repo: str, default_branch: str) -> None:
     """Create the skills-update environment, limited to the default branch.
 
     It sets a custom deployment branch policy (never "protected branches only",
@@ -741,24 +722,21 @@ def ensure_environment(repo: str, default_branch: str, *, private: bool) -> None
         ``owner/name``.
     default_branch : str
         The one branch allowed to use the environment.
-    private : bool
-        Whether the repo is private: only then can the plan lack environments.
 
     Raises
     ------
-    EnvironmentsUnavailable
-        The repo is private and GitHub says its plan has no environments (GitHub
-        Free): the caller falls back to repo-level secrets.
     SetupError
-        Any other failure, or the environment allows something besides the default
-        branch (an extra rule widens who can mint the bot's token).
+        GitHub refused to create or update the environment (with its error: the
+        script never falls back to repo secrets), or the environment allows
+        something besides the default branch (an extra rule widens who can mint
+        the bot's token).
     """
     env_path = f"repos/{repo}/environments/{ENVIRONMENT}"
     wanted = {"protected_branches": False, "custom_branch_policies": True}
     if _environment_policy(env_path) != wanted:
         # PUT only when needed: a rerun must not rewrite rules an owner added by
         # hand, such as required reviewers.
-        _put_environment(env_path, wanted, private=private)
+        _put_environment(env_path, wanted)
     policies_path = f"{env_path}/deployment-branch-policies"
     try:
         listed = json.loads(_gh(["api", policies_path]))
@@ -814,13 +792,11 @@ def _environment_policy(env_path: str) -> dict[str, Any] | None:
     return policy if isinstance(policy, dict) else None
 
 
-def _put_environment(env_path: str, policy: dict[str, Any], *, private: bool) -> None:
+def _put_environment(env_path: str, policy: dict[str, Any]) -> None:
     """Create or update the environment with ``policy`` (see ``ensure_environment``)."""
     args = ["api", "-X", "PUT", env_path, "--input", "-"]
     proc = _gh_proc(args, stdin_text=json.dumps({"deployment_branch_policy": policy}))
     if proc.returncode != 0:
-        if private and _NO_ENVIRONMENTS_RE.search(proc.stderr):
-            raise EnvironmentsUnavailable(_redact(proc.stderr.strip(), None))
         _fail(args, proc)
 
 
@@ -1002,15 +978,12 @@ class Preflight(NamedTuple):
     default_branch : str
         The branch the environment's policy allows (the only one that may mint the
         bot's token).
-    private : bool
-        Whether the repo is private (GitHub Free has no environments for those).
     """
 
     owner_type: str
     repo_id: int
     root: Path | None
     default_branch: str
-    private: bool
 
 
 def _repo_root() -> Path:
@@ -1067,7 +1040,7 @@ def _preflight(repo: str, *, want_root: bool) -> Preflight:
             "--jq",
             (
                 "{admin: .permissions.admin, owner_type: .owner.type, id: .id, "
-                "default_branch: .default_branch, private: .private}"
+                "default_branch: .default_branch}"
             ),
         ]
     )
@@ -1091,7 +1064,6 @@ def _preflight(repo: str, *, want_root: bool) -> Preflight:
         repo_id=repo_id,
         root=root,
         default_branch=default_branch,
-        private=info.get("private") is True,
     )
 
 
@@ -1287,58 +1259,33 @@ def _recovery(
     )
 
 
-def _prepare_environment(repo: str, checked: Preflight) -> tuple[str | None, str]:
-    """Create the environment and check the workflow uses it.
+def _prepare_environment(repo: str, checked: Preflight) -> str:
+    """Create the environment, check the workflow uses it, and return its name.
 
-    Returns the environment's name and "", or None and GitHub's reason when the plan
-    has no environments for this private repo (the secrets then stay at repo level,
-    as before). It creates the environment before the workflow check: on a plan
-    without environments the workflow line doesn't matter.
+    It creates the environment before the workflow check; a refusal there leaves an
+    empty, default-branch-only environment behind, which is harmless.
     """
-    try:
-        ensure_environment(repo, checked.default_branch, private=checked.private)
-    except EnvironmentsUnavailable as exc:
-        return None, exc.detail
+    ensure_environment(repo, checked.default_branch)
     if not workflow_uses_environment(repo, checked.default_branch):
         raise _workflow_line_missing(repo, checked.default_branch)
-    return ENVIRONMENT, ""
+    return ENVIRONMENT
 
 
-def _gap_note(org_mode: bool, environment: str | None, detail: str = "") -> str | None:
-    """Say when the secrets can still be read from any branch, or None."""
-    if org_mode:
-        return (
-            "Org secrets can't be limited to a branch: a workflow on any branch can "
-            "read them and mint the bot's token. For a per-repo App in the "
-            f"{ENVIRONMENT} environment (default branch only), run without "
-            "--org-secrets / --existing-app."
-        )
-    if environment is None:
-        return (
-            "The secrets are repo-level: this account's plan has no environments for "
-            "private repos, so a workflow on any branch can read them and mint the "
-            "bot's token. GitHub Pro, Team or Enterprise (or a public repo) closes "
-            f"that: then rerun this. (GitHub said: {detail or 'no detail'})"
-        )
-    return None
+def _org_gap_note() -> str:
+    """Say that org secrets leave the branch gap open."""
+    return (
+        "Org secrets can't be limited to a branch: a workflow on any branch can "
+        "read them and mint the bot's token. For a per-repo App in the "
+        f"{ENVIRONMENT} environment (default branch only), run without "
+        "--org-secrets / --existing-app."
+    )
 
 
 def _environment_only(args: argparse.Namespace) -> None:
     """Create the environment and print how to put the secrets in it; no App."""
     repo: str = args.repo
     checked = _preflight(repo, want_root=False)
-    environment, detail = _prepare_environment(repo, checked)
-    if environment is None:
-        print(
-            "Environments aren't available here, so set the secrets at repo level "
-            "instead (each prompts or reads stdin):\n"
-            f"  - A PAT: gh secret set {PAT_SECRET_NAME} --repo {repo}\n"
-            f"  - A GitHub App: gh secret set {APP_CLIENT_ID_SECRET_NAME} --repo "
-            f"{repo} --body <client-id>, then gh secret set {APP_KEY_SECRET_NAME} "
-            f"--repo {repo} < the-key.pem"
-        )
-        print(_gap_note(org_mode=False, environment=None, detail=detail))
-        return
+    environment = _prepare_environment(repo, checked)
     repo_left, org_left = leftover_secrets(
         repo, org_owned=checked.owner_type == "Organization"
     )
@@ -1389,7 +1336,6 @@ def _run(args: argparse.Namespace) -> None:
     checked = _preflight(repo, want_root=not args.no_lane)
     done: list[str] = []
     environment: str | None = None
-    detail = ""
     org_mode = bool(args.org_secrets or args.existing_app)
     if args.existing_app:
         slug = args.existing_app
@@ -1403,7 +1349,7 @@ def _run(args: argparse.Namespace) -> None:
         _check_owner(repo, checked.owner_type, args.org, args.org_secrets)
         if not args.org_secrets:
             # Before the clicks: a failure here costs nothing on GitHub.
-            environment, detail = _prepare_environment(repo, checked)
+            environment = _prepare_environment(repo, checked)
         client_id_name = APP_CLIENT_ID_SECRET_NAME
         if args.org_secrets and org_secret_exists(args.org, client_id_name):
             raise SetupError(
@@ -1458,9 +1404,8 @@ def _run(args: argparse.Namespace) -> None:
         lane_changed = write_lane_file(checked.root / LANE_FILE, author, args.branch)
         state = "added" if lane_changed else "already lists"
         done.append(f"{LANE_FILE} {state} {author}.")
-    gap = _gap_note(org_mode, environment, detail)
-    if gap:
-        done.append(gap)
+    if org_mode:
+        done.append(_org_gap_note())
     leftovers: list[str] = []
     if environment:
         # The App exists by now: a failed read-only check must not abort (a rerun
