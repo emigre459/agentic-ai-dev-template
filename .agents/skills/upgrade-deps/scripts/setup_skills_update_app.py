@@ -6,6 +6,9 @@ The nightly ``skills update`` workflow needs an App (``SKILLS_UPDATE_APP_CLIENT_
 without one. This script sets up the App through GitHub's manifest flow ("Registering
 a GitHub App from a manifest"):
 
+0. create the ``skills-update`` deployment environment, limited to the default
+   branch, and check that the default branch's ``skills-update.yml`` runs in it
+   (before any click, so a refusal costs nothing on GitHub);
 1. build a private, webhook-less manifest asking only for ``contents`` and
    ``pull_requests`` write;
 2. open an auto-submitting form that posts it to GitHub; **the person clicks
@@ -14,7 +17,9 @@ a GitHub App from a manifest"):
    ``--no-browser``), checking ``state``;
 4. trade the code for the App's id, client id, slug and private key
    (``gh api -X POST /app-manifests/<code>/conversions``);
-5. store the client id and key as Actions secrets, the key on ``gh``'s stdin only;
+5. store the client id and key as secrets of that environment, the key on ``gh``'s
+   stdin only, and list any copies still at repo or org level (with the commands to
+   remove them: they keep the gap open, and nothing is deleted for you);
 6. open the App's install page; **the person clicks Install**;
 7. add ``<slug>[bot]`` to ``.github/skills-update-lane.json`` so the review gate's
    skills-update lane accepts the App's PRs.
@@ -27,6 +32,14 @@ private App installs only on the account that owns it, so an org-owned repo need
 ``--org <org>``, and a personal repo's App can only be created by its owner.
 ``--org-secrets`` refuses to overwrite an org secret that already exists: it belongs
 to an existing App.
+
+Why the environment: anyone with write access can run a modified copy of the
+workflow from their own branch. A repo or org secret reaches that run, so it could
+mint the bot's token and push as the bot. An environment secret reaches only runs on
+the default branch. Org secrets can't be limited that way, so ``--org-secrets`` and
+``--existing-app`` leave that gap open (the summary says so). On GitHub Free a
+private repo has no environments: the script falls back to repo secrets and says
+the gap stays open.
 
 The install confirmation is read from stdin; at end of input (an agent's background
 run) the summary says the install was not confirmed and how to check it.
@@ -480,7 +493,12 @@ def convert_manifest(code: str) -> AppCredentials:
     return AppCredentials(app_id=app_id, client_id=client_id, slug=slug, pem=pem)
 
 
-def set_secrets(repo: str, creds: AppCredentials, org_secrets_org: str | None) -> None:
+def set_secrets(
+    repo: str,
+    creds: AppCredentials,
+    org_secrets_org: str | None,
+    environment: str | None = None,
+) -> None:
     """Store the App client id and key as Actions secrets; the key goes on stdin only.
 
     Parameters
@@ -492,6 +510,9 @@ def set_secrets(repo: str, creds: AppCredentials, org_secrets_org: str | None) -
     org_secrets_org : str | None
         Set them as org secrets of this org, visible to ``repo`` only, instead of
         repo secrets.
+    environment : str | None
+        Set them as secrets of this deployment environment of ``repo`` instead of
+        repo secrets (ignored with ``org_secrets_org``).
 
     Raises
     ------
@@ -507,6 +528,8 @@ def set_secrets(repo: str, creds: AppCredentials, org_secrets_org: str | None) -
             "--repos",
             repo.split("/")[1],
         ]
+    elif environment:
+        scope = ["--env", environment, "--repo", repo]
     else:
         scope = ["--repo", repo]
     _gh(["secret", "set", APP_CLIENT_ID_SECRET_NAME, "--body", creds.client_id, *scope])
@@ -741,6 +764,59 @@ def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str
     return (
         [n for n in SECRET_NAMES if n in repo_level],
         [n for n in SECRET_NAMES if n in org_level],
+    )
+
+
+def move_steps(
+    repo: str,
+    repo_id: int,
+    org: str | None,
+    repo_left: Sequence[str],
+    org_left: Sequence[str],
+) -> list[str]:
+    """Say how to remove each copy of a secret left outside the environment.
+
+    Nothing is deleted here: the person runs these. An org secret may be shared
+    with other repos (``--existing-app``), so it is only taken off this repo's list,
+    never deleted.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``.
+    repo_id : int
+        The repo's numeric id (an org secret's repository list is keyed by it).
+    org : str | None
+        The org that owns the repo, for org-level copies.
+    repo_left, org_left : Sequence[str]
+        The leftover names, from ``leftover_secrets``.
+
+    Returns
+    -------
+    list[str]
+        One line per step; empty when nothing is left over.
+    """
+    steps = [f"gh secret delete {name} --repo {repo}" for name in repo_left]
+    steps += [
+        f"gh api -X DELETE orgs/{org}/actions/secrets/{name}/repositories/{repo_id}"
+        f"  (takes {repo} off the org secret; never delete the org secret itself or "
+        "the App's old key: other repos may use them)"
+        for name in org_left
+    ]
+    if steps:
+        steps.append(
+            "Until these are gone, a workflow on any branch can still read those "
+            "copies and mint the bot's token."
+        )
+    return steps
+
+
+def _workflow_line_missing(repo: str, branch: str) -> SetupError:
+    return SetupError(
+        f"{WORKFLOW_PATH} on {repo}'s default branch {branch} doesn't run in the "
+        f"{ENVIRONMENT} environment, so secrets stored there would break its nightly "
+        f"run. Add this line under its `skills-update:` job, merge that first, then "
+        f"rerun:\n    environment: {ENVIRONMENT}"
     )
 
 
@@ -1072,7 +1148,9 @@ def _check_existing_app(repo: str, owner_type: str, org: str | None) -> None:
     _check_owner(repo, owner_type, org, org_secrets=False)
 
 
-def _recovery(args: argparse.Namespace, creds: AppCredentials) -> str:
+def _recovery(
+    args: argparse.Namespace, creds: AppCredentials, environment: str | None
+) -> str:
     """Say how to finish by hand after the key couldn't be stored."""
     repo: str = args.repo
     slug = creds.slug
@@ -1085,7 +1163,9 @@ def _recovery(args: argparse.Namespace, creds: AppCredentials) -> str:
         scope = f"--org {args.org} --visibility selected --repos {repo.split('/')[1]}"
         finish = f"then rerun with --existing-app {slug} --org {args.org}."
     else:
-        scope = f"--repo {repo}"
+        scope = (
+            f"--env {environment} --repo {repo}" if environment else f"--repo {repo}"
+        )
         finish = (
             f"then install the App on {repo} at "
             f"https://github.com/apps/{slug}/installations/new and add "
@@ -1101,10 +1181,44 @@ def _recovery(args: argparse.Namespace, creds: AppCredentials) -> str:
     )
 
 
+def _prepare_environment(repo: str, checked: Preflight) -> str | None:
+    """Create the environment and check the workflow uses it.
+
+    Returns the environment's name, or None when the plan has no environments for
+    this private repo (the secrets then stay at repo level, as before).
+    """
+    if not ensure_environment(repo, checked.default_branch, private=checked.private):
+        return None
+    if not workflow_uses_environment(repo, checked.default_branch):
+        raise _workflow_line_missing(repo, checked.default_branch)
+    return ENVIRONMENT
+
+
+def _gap_note(org_mode: bool, environment: str | None) -> str | None:
+    """Say when the secrets can still be read from any branch, or None."""
+    if org_mode:
+        return (
+            "Org secrets can't be limited to a branch: a workflow on any branch can "
+            "read them and mint the bot's token. For a per-repo App in the "
+            f"{ENVIRONMENT} environment (default branch only), run without "
+            "--org-secrets / --existing-app."
+        )
+    if environment is None:
+        return (
+            "The secrets are repo-level: this account's plan has no environments for "
+            "private repos, so a workflow on any branch can read them and mint the "
+            "bot's token. GitHub Pro, Team or Enterprise (or a public repo) closes "
+            "that: then rerun this."
+        )
+    return None
+
+
 def _run(args: argparse.Namespace) -> None:
     repo: str = args.repo
     checked = _preflight(repo, want_root=not args.no_lane)
     done: list[str] = []
+    environment: str | None = None
+    org_mode = bool(args.org_secrets or args.existing_app)
     if args.existing_app:
         slug = args.existing_app
         _check_existing_app(repo, checked.owner_type, args.org)
@@ -1115,6 +1229,9 @@ def _run(args: argparse.Namespace) -> None:
         )
     else:
         _check_owner(repo, checked.owner_type, args.org, args.org_secrets)
+        if not args.org_secrets:
+            # Before the clicks: a failure here costs nothing on GitHub.
+            environment = _prepare_environment(repo, checked)
         client_id_name = APP_CLIENT_ID_SECRET_NAME
         if args.org_secrets and org_secret_exists(args.org, client_id_name):
             raise SetupError(
@@ -1129,10 +1246,20 @@ def _run(args: argparse.Namespace) -> None:
             f"Created the App {slug} (id {creds.app_id}, client id {creds.client_id})."
         )
         try:
-            set_secrets(repo, creds, args.org if args.org_secrets else None)
+            set_secrets(
+                repo, creds, args.org if args.org_secrets else None, environment
+            )
         except SetupError as exc:
-            raise SetupError(f"{exc}\n{_recovery(args, creds)}") from None
-        where = f"org {args.org}, visible to {repo}" if args.org_secrets else repo
+            raise SetupError(f"{exc}\n{_recovery(args, creds, environment)}") from None
+        if args.org_secrets:
+            where = f"org {args.org}, visible to {repo}"
+        elif environment:
+            where = (
+                f"the {ENVIRONMENT} environment of {repo} (default branch "
+                f"{checked.default_branch} only)"
+            )
+        else:
+            where = repo
         done.append(
             f"Set {APP_CLIENT_ID_SECRET_NAME} and {APP_KEY_SECRET_NAME} on {where}."
         )
@@ -1159,10 +1286,21 @@ def _run(args: argparse.Namespace) -> None:
         lane_changed = write_lane_file(checked.root / LANE_FILE, author, args.branch)
         state = "added" if lane_changed else "already lists"
         done.append(f"{LANE_FILE} {state} {author}.")
+    gap = _gap_note(org_mode, environment)
+    if gap:
+        done.append(gap)
+    leftovers: list[str] = []
+    if environment:
+        repo_left, org_left = leftover_secrets(
+            repo, org_owned=checked.owner_type == "Organization"
+        )
+        leftovers = move_steps(repo, checked.repo_id, args.org, repo_left, org_left)
     print("\nDone:")
     for line in done:
         print(f"  - {line}")
     print("Next:")
+    for line in leftovers:
+        print(f"  - {line}")
     if lane_changed:
         print(
             f"  - Commit {LANE_FILE} and merge it to the default branch: the review "

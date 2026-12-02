@@ -821,7 +821,10 @@ def test_main_secret_failure_explains_recovery_without_the_key(
     assert "SECRET" not in captured.out + captured.err
     assert "new private key" in captured.err
     assert "https://github.com/settings/apps/acme-skills" in captured.err
-    assert "--repo owner/repo < the-key.pem" in captured.err
+    assert (
+        "gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --env skills-update "
+        "--repo owner/repo < the-key.pem"
+    ) in captured.err
     # --existing-app needs org secrets, so a personal repo finishes by hand.
     assert "--existing-app" not in captured.err
     assert INSTALL_URL in captured.err
@@ -1034,3 +1037,153 @@ def test_preflight_reads_default_branch_and_visibility(gh: FakeGh) -> None:
     checked = app._preflight("owner/repo", want_root=False)
     assert checked.default_branch == "trunk"
     assert checked.private is True
+
+
+def _create(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str] | None = None,
+) -> int:
+    """Run the App-creation flow with a pasted redirect and a confirmed install."""
+    _enter_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(app, "_new_state", lambda: "fixedstate")
+    _feed(monkeypatch, "http://127.0.0.1:9/callback?code=abc123&state=fixedstate\n\n")
+    return app.main(argv or ["--repo", "owner/repo", "--no-browser"])
+
+
+def _secret_sets(gh: FakeGh) -> list[list[str]]:
+    return [a for a in _argvs(gh) if a[:2] == ["secret", "set"]]
+
+
+def _index_of(gh: FakeGh, needle: str) -> int:
+    return next(i for i, a in enumerate(_argvs(gh)) if any(needle in x for x in a))
+
+
+def test_main_create_flow_sets_environment_secrets(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _create(gh, tmp_path, monkeypatch) == 0
+    sets = _secret_sets(gh)
+    assert [a[2] for a in sets] == [
+        "SKILLS_UPDATE_APP_CLIENT_ID",
+        "SKILLS_UPDATE_APP_PRIVATE_KEY",
+    ]
+    for argv in sets:
+        i = argv.index("--env")
+        assert argv[i : i + 4] == ["--env", "skills-update", "--repo", "owner/repo"]
+    # The environment and the workflow check come before anyone clicks Create.
+    assert _index_of(gh, ENV_PATH) < _index_of(gh, "/app-manifests/")
+    assert _index_of(gh, "/contents/") < _index_of(gh, "/app-manifests/")
+    out = capsys.readouterr().out
+    assert "skills-update environment" in out
+    assert "SECRET" not in out
+
+
+def test_main_refuses_when_the_workflow_lacks_the_environment(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(workflow=_JOB)
+    assert _create(gh, tmp_path, monkeypatch) == 1
+    err = capsys.readouterr().err
+    assert "environment: skills-update" in err
+    assert ".github/workflows/skills-update.yml" in err and "merge" in err
+    assert not any("/app-manifests/" in x for a in _argvs(gh) for x in a)
+    assert _secret_sets(gh) == []
+
+
+def test_main_private_free_plan_falls_back_to_repo_secrets(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # No environments on the plan: the workflow line doesn't matter either.
+    gh.configure(
+        private=True, env_put_error="gh: Not Found (HTTP 404)", workflow_missing=True
+    )
+    assert _create(gh, tmp_path, monkeypatch) == 0
+    for argv in _secret_sets(gh):
+        assert "--env" not in argv
+        assert argv[-2:] == ["--repo", "owner/repo"]
+    out = capsys.readouterr().out
+    assert "any branch" in out
+    assert "Pro, Team or Enterprise" in out
+
+
+def test_main_paid_private_env_failure_stops_before_the_app(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gh.configure(private=True, env_put_error="gh: Forbidden (HTTP 403)")
+    assert _create(gh, tmp_path, monkeypatch) == 1
+    assert not any("/app-manifests/" in x for a in _argvs(gh) for x in a)
+
+
+def test_main_reports_repo_level_leftovers_without_deleting(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(repo_secrets=["SKILLS_UPDATE_APP_CLIENT_ID", "SKILLS_UPDATE_TOKEN"])
+    assert _create(gh, tmp_path, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "gh secret delete SKILLS_UPDATE_APP_CLIENT_ID --repo owner/repo" in out
+    assert "gh secret delete SKILLS_UPDATE_TOKEN --repo owner/repo" in out
+    assert "any branch" in out
+    assert not any("delete" in x.lower() for a in _argvs(gh) for x in a)
+
+
+def test_main_reports_org_level_leftovers_without_deleting(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(org_visible_secrets=ORG_SECRETS)
+    argv = ["--repo", "acme/repo", "--org", "acme", "--no-browser"]
+    assert _create(gh, tmp_path, monkeypatch, argv) == 0
+    out = capsys.readouterr().out
+    assert (
+        "gh api -X DELETE "
+        "orgs/acme/actions/secrets/SKILLS_UPDATE_APP_PRIVATE_KEY/repositories/777"
+    ) in out
+    assert "other repos" in out
+    assert not any(a[1:3] == ["-X", "DELETE"] for a in _argvs(gh))
+
+
+def test_main_org_secrets_mode_skips_the_environment_and_warns(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    argv = ["--repo", "acme/repo", "--org", "acme", "--org-secrets", "--no-browser"]
+    assert _create(gh, tmp_path, monkeypatch, argv) == 0
+    assert not any(
+        "/environments/" in x or "/contents/" in x for a in _argvs(gh) for x in a
+    )
+    assert "can't be limited to a branch" in capsys.readouterr().out
+
+
+def test_main_existing_app_warns_of_the_gap(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _enter_repo(tmp_path, monkeypatch)
+    gh.configure(org_secrets=ORG_SECRETS)
+    monkeypatch.setattr(app.webbrowser, "open", lambda url: True)
+    _feed(monkeypatch, "\n")
+    assert app.main(EXISTING) == 0
+    assert not any("/environments/" in x for a in _argvs(gh) for x in a)
+    assert "can't be limited to a branch" in capsys.readouterr().out
