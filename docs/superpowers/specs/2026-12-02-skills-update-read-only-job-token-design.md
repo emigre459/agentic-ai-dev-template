@@ -10,7 +10,7 @@ the PR and auto-merge all use the App or PAT token passed as the action's `token
 input. `actions/checkout` still stores the job token as a git credential, and the
 third-party `npx skills` steps run before the action swaps it out, so that code
 could write to the repo with more access than the job needs. Found by a consumer
-repo's review (Gridium/gridium-agent#3174).
+repo's review of the workflow.
 
 ## What uses the job token today
 
