@@ -163,14 +163,19 @@ environment:
 - look for the job's `environment: skills-update` (the string form, or a mapping
   whose `name` is `skills-update`; a regex on the text is enough, no YAML parser);
 - if the line is missing (or the file 404s), **refuse** with the exact line to add
-  under the `skills-update` job, and say to merge that first, then rerun. Nothing has
-  changed yet at that point.
+  under the `skills-update` job, and say to merge that first, then rerun. (Built as a
+  small block-structure reader scoped to `jobs.skills-update`, not a whole-file
+  regex: a match in another job or a `run:` block doesn't count.)
 The check is skipped in org-secret mode (no environment) and in the Free-private
 fallback (repo secrets work either way).
 
-**Run order (normal App run, not org-secret mode):** preflight → workflow check →
-`ensure_environment` → create App (clicks) → `set_secrets` → install → lane file.
-The environment comes before the clicks, so a failure costs nothing on GitHub.
+**Run order (normal App run, not org-secret mode):** preflight →
+`ensure_environment` → workflow check → create App (clicks) → `set_secrets` →
+install → lane file. Both come before the clicks, so a failure costs nothing on
+GitHub. (Amended at build time: the environment comes first because the
+Free-private fallback needs its result to skip the workflow check. A refusal can
+therefore leave an empty, default-branch-only environment behind, which is
+harmless.)
 
 **`set_secrets` scope:** environment mode uses
 `["--env", "skills-update", "--repo", repo]`. Fallback mode uses `["--repo", repo]`
