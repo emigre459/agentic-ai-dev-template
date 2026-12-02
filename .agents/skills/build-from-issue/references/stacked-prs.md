@@ -95,9 +95,9 @@ stops at plan review for a card split via `/plan-issues`; it is not built as one
   fine.
 - **Don't pad layers.** Aim for a few hundred to roughly 1.5k changed lines each.
 - **Every layer must be one the reviewer can review.** A layer over the configured
-  reviewer's file limit (`resolve-pr-concerns`' `references/reviewers/<active>.md`
-  or the adapter's repo-owned `notes` file says if it has one) can't get `review-gate`
-  green, and a stack can't be merged with a ruleset bypass. Land such a change as its
+  reviewer's file limit (the adapter's repo-owned `notes` file names the limit when
+  it has one; one supported reviewer, for example, reviews at most 300 files) can't
+  get `review-gate` green, and a stack can't be merged with a ruleset bypass. Land such a change as its
   own PR first and build the stack on top of it.
 - **Prefer one new test file per layer** when several layers would append tests to the
   same file: same-file appends conflict on every restack.

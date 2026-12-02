@@ -26,8 +26,8 @@ Validate a skill directory against the Agent Skills specification and best-pract
 ### Step 1: Identify the target skill
 
 If the user provides a path, use it. Otherwise, ask which skill to review. Accept either:
-- A path to a skill directory (e.g., `.agents/skills/my-skill/` — canonical; a per-harness dir like `.claude/skills/my-skill/` also works)
-- A path to a SKILL.md file (e.g., `.agents/skills/my-skill/SKILL.md`)
+- A path to a skill directory (e.g., `.agents/skills/<name>/` — canonical; a per-harness dir like `.claude/skills/<name>/` also works)
+- A path to a SKILL.md file (e.g., `.agents/skills/<name>/SKILL.md`)
 - A skill name — resolve it by searching `.agents/skills/` (canonical), any per-harness dirs (`.claude/skills/`, `~/.claude/skills/`), and the current project
 
 ### Step 2: Run the automated validator

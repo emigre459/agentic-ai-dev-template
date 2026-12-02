@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """
 render.py — render a structured explanation spec into the self-contained HTML
-page format used by the `explain-diff-merge-review` skill (canonically at
-.agents/skills/explain-diff-merge-review/SKILL.md). A separate copy of the
-renderer originally built for the `explain-diff` skill
-(.agents/skills/explain-diff/scripts/render.py) — kept independent per this
-repo's skill self-containment convention rather than shared, so the two may
-drift over time. That renderer in turn adapted a gist by ankitg12
+page format used by the `explain-diff-merge-review` skill. It is a copy of the
+`explain-diff` skill's renderer, kept independent per this repo's skill
+self-containment convention rather than shared, so the two may drift over
+time. That renderer in turn adapted a gist by ankitg12
 (https://gist.github.com/ankitg12/8e808d387799de4e9839bc393f8e6405), whose
 approach originates from geoffreylitt
 (https://gist.github.com/geoffreylitt/a29df1b5f9865506e8952488eac3d524).
