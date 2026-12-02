@@ -41,6 +41,7 @@ repo. ``GH_CMD`` overrides the ``gh`` executable (the test seam). Exit
 from __future__ import annotations
 
 import argparse
+import base64
 import hmac
 import html
 import http.server
@@ -64,6 +65,25 @@ LANE_FILE = Path(".github") / "skills-update-lane.json"
 LANE_BRANCH = "skills-update"
 APP_CLIENT_ID_SECRET_NAME = "SKILLS_UPDATE_APP_CLIENT_ID"
 APP_KEY_SECRET_NAME = "SKILLS_UPDATE_APP_PRIVATE_KEY"
+PAT_SECRET_NAME = "SKILLS_UPDATE_TOKEN"
+SECRET_NAMES = (APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME, PAT_SECRET_NAME)
+# The deployment environment that holds the secrets. Its branch policy allows only
+# the default branch, so a workflow run from any other branch gets no token.
+ENVIRONMENT = "skills-update"
+WORKFLOW_PATH = ".github/workflows/skills-update.yml"
+# What GitHub says when the account's plan has no environments for a private repo
+# (GitHub Free). Only this error falls back to repo-level secrets; any other failure
+# stops the script, so a paid repo never quietly keeps the branch gap open.
+_NO_ENVIRONMENTS_RE = re.compile(r"\(HTTP 404\)|not available", re.IGNORECASE)
+# The job's `environment: skills-update`, as a string (bare or quoted, optionally
+# commented after) or as a mapping whose `name` is skills-update.
+_ENVIRONMENT_LINE_RE = re.compile(
+    r"^[ \t]+environment:[ \t]*(?:"
+    r"([\"']?)skills-update\1[ \t]*(?:#.*)?"
+    r"|(?:#.*)?\n[ \t]+name:[ \t]*([\"']?)skills-update\2[ \t]*(?:#.*)?"
+    r")$",
+    re.MULTILINE,
+)
 CALLBACK_PATH = "/callback"
 # How long the listener waits for the person to review the page and click Create
 # before falling back to a pasted redirect URL.
@@ -566,6 +586,164 @@ def add_repo_to_org_secrets(org: str, repo: str, repo_id: int) -> None:
             _fail(args, proc)
 
 
+def workflow_uses_environment(repo: str, default_branch: str) -> bool:
+    """Return whether the default branch's skills-update workflow uses the environment.
+
+    A skills update never rewrites a repo's ``skills-update.yml``, so an existing
+    repo can get this script while its workflow still reads repo secrets. Secrets
+    stored only in the environment would then break its nightly run.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``.
+    default_branch : str
+        The branch whose copy of the workflow runs nightly.
+
+    Returns
+    -------
+    bool
+        True when the job has ``environment: skills-update``; False when it doesn't,
+        or the workflow file isn't there.
+
+    Raises
+    ------
+    SetupError
+        ``gh`` failed with anything but a 404, or the file couldn't be decoded.
+    """
+    ref = urllib.parse.quote(default_branch, safe="")
+    args = [
+        "api",
+        f"repos/{repo}/contents/{WORKFLOW_PATH}?ref={ref}",
+        "--jq",
+        ".content",
+    ]
+    proc = _gh_proc(args)
+    if _is_not_found(proc):
+        return False
+    if proc.returncode != 0:
+        _fail(args, proc)
+    try:
+        text = base64.b64decode(proc.stdout).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise SetupError(f"couldn't read {WORKFLOW_PATH} on {repo}") from None
+    return _ENVIRONMENT_LINE_RE.search(text) is not None
+
+
+def ensure_environment(repo: str, default_branch: str, *, private: bool) -> bool:
+    """Create the skills-update environment, limited to the default branch.
+
+    It sets a custom deployment branch policy (never "protected branches only",
+    which lets every branch deploy on a repo without classic branch protection) and
+    adds the default branch's rule if it's missing. Rerunning it changes nothing.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``.
+    default_branch : str
+        The one branch allowed to use the environment.
+    private : bool
+        Whether the repo is private: only then can the plan lack environments.
+
+    Returns
+    -------
+    bool
+        True when the environment is in place; False when the repo is private and
+        GitHub says its plan has no environments (GitHub Free).
+
+    Raises
+    ------
+    SetupError
+        Any other failure, or the environment allows something besides the default
+        branch (an extra rule widens who can mint the bot's token).
+    """
+    env_path = f"repos/{repo}/environments/{ENVIRONMENT}"
+    body = {
+        "deployment_branch_policy": {
+            "protected_branches": False,
+            "custom_branch_policies": True,
+        }
+    }
+    args = ["api", "-X", "PUT", env_path, "--input", "-"]
+    proc = _gh_proc(args, stdin_text=json.dumps(body))
+    if proc.returncode != 0:
+        if private and _NO_ENVIRONMENTS_RE.search(proc.stderr):
+            return False
+        _fail(args, proc)
+    policies_path = f"{env_path}/deployment-branch-policies"
+    try:
+        listed = json.loads(_gh(["api", policies_path]))
+        policies = listed["branch_policies"]
+    except (ValueError, KeyError, TypeError):
+        raise SetupError(
+            f"couldn't read the {ENVIRONMENT} environment's branch policies"
+        ) from None
+    has_default = False
+    extra: list[str] = []
+    for policy in policies:
+        name, kind = policy.get("name"), policy.get("type", "branch")
+        if name == default_branch and kind == "branch":
+            has_default = True
+        else:
+            extra.append(
+                f"{kind} {name!r}: gh api -X DELETE {policies_path}/{policy.get('id')}"
+            )
+    if extra:
+        raise SetupError(
+            f"the {ENVIRONMENT} environment on {repo} also allows more than the "
+            f"default branch {default_branch}, so other branches could mint the bot's "
+            "token. Remove each extra rule, then rerun:\n  " + "\n  ".join(extra)
+        )
+    if not has_default:
+        _gh(
+            [
+                "api",
+                "-X",
+                "POST",
+                policies_path,
+                "-f",
+                f"name={default_branch}",
+                "-f",
+                "type=branch",
+            ]
+        )
+    return True
+
+
+def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str]]:
+    """Return the skills-update secrets ``repo`` can still read outside the environment.
+
+    A job that drops ``environment:`` still reads repo and org secrets, so any copy
+    left there keeps the branch gap open.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``.
+    org_owned : bool
+        Also list the org secrets visible to the repo.
+
+    Returns
+    -------
+    tuple[list[str], list[str]]
+        The repo-level names, then the org-level names (in ``SECRET_NAMES`` order).
+    """
+
+    def names(path: str) -> set[str]:
+        out = _gh(["api", "--paginate", path, "--jq", ".secrets[].name"])
+        return {line.strip() for line in out.splitlines() if line.strip()}
+
+    repo_level = names(f"repos/{repo}/actions/secrets")
+    org_level = (
+        names(f"repos/{repo}/actions/organization-secrets") if org_owned else set()
+    )
+    return (
+        [n for n in SECRET_NAMES if n in repo_level],
+        [n for n in SECRET_NAMES if n in org_level],
+    )
+
+
 def write_lane_file(path: Path, author: str, branch: str = LANE_BRANCH) -> bool:
     """Create the skills-update lane file, or add ``author`` to an existing one.
 
@@ -650,11 +828,18 @@ class Preflight(NamedTuple):
     root : Path | None
         The local git work tree's root (where the lane file goes); None when the
         lane file isn't wanted.
+    default_branch : str
+        The branch the environment's policy allows (the only one that may mint the
+        bot's token).
+    private : bool
+        Whether the repo is private (GitHub Free has no environments for those).
     """
 
     owner_type: str
     repo_id: int
     root: Path | None
+    default_branch: str
+    private: bool
 
 
 def _repo_root() -> Path:
@@ -709,7 +894,10 @@ def _preflight(repo: str, *, want_root: bool) -> Preflight:
             "api",
             f"repos/{repo}",
             "--jq",
-            "{admin: .permissions.admin, owner_type: .owner.type, id: .id}",
+            (
+                "{admin: .permissions.admin, owner_type: .owner.type, id: .id, "
+                "default_branch: .default_branch, private: .private}"
+            ),
         ]
     )
     try:
@@ -724,7 +912,16 @@ def _preflight(repo: str, *, want_root: bool) -> Preflight:
     repo_id = info.get("id")
     if not isinstance(repo_id, int) or isinstance(repo_id, bool):
         raise SetupError(f"couldn't read {repo}'s id from gh")
-    return Preflight(owner_type=str(info.get("owner_type")), repo_id=repo_id, root=root)
+    default_branch = info.get("default_branch")
+    if not isinstance(default_branch, str) or not _BRANCH_RE.match(default_branch):
+        raise SetupError(f"couldn't read {repo}'s default branch from gh")
+    return Preflight(
+        owner_type=str(info.get("owner_type")),
+        repo_id=repo_id,
+        root=root,
+        default_branch=default_branch,
+        private=info.get("private") is True,
+    )
 
 
 def _check_owner(

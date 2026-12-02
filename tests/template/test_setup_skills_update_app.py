@@ -67,7 +67,9 @@ app = _load()
 
 
 _FAKE_GH = r"""
-import json, os, sys
+import base64, json, os, sys
+
+WORKFLOW = "jobs:\n  skills-update:\n    runs-on: ubuntu-latest\n    environment: skills-update\n"
 
 args = sys.argv[1:]
 stdin = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
@@ -76,6 +78,33 @@ with open(os.environ["FAKE_LOG"], "a") as fh:
 cfg = json.load(open(os.environ["FAKE_CFG"]))
 if args[:2] == ["auth", "status"]:
     sys.exit(0 if cfg.get("authed", True) else 1)
+path = next((a for a in args[1:] if a.startswith(("repos/", "orgs/"))), "")
+method = args[args.index("-X") + 1] if "-X" in args else "GET"
+not_found = "gh: Not Found (HTTP 404)\n"
+if args[:1] == ["api"] and "/contents/.github/workflows/" in path:
+    if cfg.get("workflow_missing"):
+        sys.stderr.write(not_found)
+        sys.exit(1)
+    print(base64.b64encode(cfg.get("workflow", WORKFLOW).encode()).decode())
+    sys.exit(0)
+if args[:1] == ["api"] and path.endswith("/environments/skills-update"):
+    if cfg.get("env_put_error"):
+        sys.stderr.write(cfg["env_put_error"] + "\n")
+        sys.exit(1)
+    print(json.dumps({"name": "skills-update"}))
+    sys.exit(0)
+if args[:1] == ["api"] and "/deployment-branch-policies" in path:
+    if method == "GET":
+        policies = cfg.get("policies", [])
+        print(json.dumps({"total_count": len(policies), "branch_policies": policies}))
+    sys.exit(0)
+if args[:1] == ["api"] and (
+    path.endswith("/actions/secrets") or path.endswith("/actions/organization-secrets")
+):
+    key = "repo_secrets" if path.endswith("/actions/secrets") else "org_visible_secrets"
+    for name in cfg.get(key, []):
+        print(name)
+    sys.exit(0)
 if args[:1] == ["api"] and args[1].startswith("repos/"):
     owner = args[1].split("/")[1]
     kind = cfg.get("owner_type") or ("Organization" if owner == "acme" else "User")
@@ -83,6 +112,8 @@ if args[:1] == ["api"] and args[1].startswith("repos/"):
         "admin": cfg.get("admin", True),
         "owner_type": kind,
         "id": cfg.get("repo_id", 777),
+        "default_branch": cfg.get("default_branch", "main"),
+        "private": cfg.get("private", False),
     }))
     sys.exit(0)
 if args[:1] == ["api"] and "/actions/secrets/" in " ".join(args):
@@ -849,3 +880,157 @@ def test_main_org_secrets_refuses_when_the_org_already_has_them(
     assert opened == []
     joined = [" ".join(c["argv"]) for c in gh.calls()]
     assert not any("app-manifests" in j or "secret set" in j for j in joined)
+
+
+# --- The skills-update environment (#97) ------------------------------------------
+
+ENV_PATH = "repos/owner/repo/environments/skills-update"
+POLICIES_PATH = ENV_PATH + "/deployment-branch-policies"
+MAIN_POLICY = {"id": 1, "name": "main", "type": "branch"}
+
+
+def _argvs(gh: FakeGh) -> list[list[str]]:
+    return [c["argv"] for c in gh.calls()]
+
+
+def _policy_posts(gh: FakeGh) -> list[list[str]]:
+    return [a for a in _argvs(gh) if "POST" in a and POLICIES_PATH in a]
+
+
+def test_ensure_environment_creates_it_with_a_default_branch_policy(
+    gh: FakeGh,
+) -> None:
+    assert app.ensure_environment("owner/repo", "main", private=False) is True
+    put = next(c for c in gh.calls() if ENV_PATH in c["argv"] and "PUT" in c["argv"])
+    assert put["argv"] == ["api", "-X", "PUT", ENV_PATH, "--input", "-"]
+    assert json.loads(put["stdin"]) == {
+        "deployment_branch_policy": {
+            "protected_branches": False,
+            "custom_branch_policies": True,
+        }
+    }
+    (post,) = _policy_posts(gh)
+    assert "name=main" in post and "type=branch" in post
+
+
+def test_ensure_environment_names_a_non_main_default_branch(gh: FakeGh) -> None:
+    assert app.ensure_environment("owner/repo", "trunk", private=False) is True
+    (post,) = _policy_posts(gh)
+    assert "name=trunk" in post
+
+
+def test_ensure_environment_is_idempotent(gh: FakeGh) -> None:
+    gh.configure(policies=[MAIN_POLICY])
+    assert app.ensure_environment("owner/repo", "main", private=False) is True
+    assert _policy_posts(gh) == []
+
+
+def test_ensure_environment_refuses_an_extra_policy(gh: FakeGh) -> None:
+    gh.configure(
+        policies=[MAIN_POLICY, {"id": 7, "name": "release/*", "type": "branch"}]
+    )
+    with pytest.raises(app.SetupError) as exc:
+        app.ensure_environment("owner/repo", "main", private=False)
+    message = str(exc.value)
+    assert "release/*" in message
+    assert POLICIES_PATH + "/7" in message
+    assert _policy_posts(gh) == []
+
+
+def test_ensure_environment_refuses_a_tag_policy_named_like_the_branch(
+    gh: FakeGh,
+) -> None:
+    # A tag rule named "main" is not the branch rule; it widens who can deploy.
+    gh.configure(policies=[{"id": 3, "name": "main", "type": "tag"}])
+    with pytest.raises(app.SetupError):
+        app.ensure_environment("owner/repo", "main", private=False)
+
+
+def test_ensure_environment_public_failure_raises(gh: FakeGh) -> None:
+    gh.configure(env_put_error="gh: Not Found (HTTP 404)")
+    with pytest.raises(app.SetupError):
+        app.ensure_environment("owner/repo", "main", private=False)
+
+
+def test_ensure_environment_private_plan_limit_falls_back(gh: FakeGh) -> None:
+    gh.configure(env_put_error="gh: Not Found (HTTP 404)")
+    assert app.ensure_environment("owner/repo", "main", private=True) is False
+    assert not any(POLICIES_PATH in a for a in _argvs(gh))
+
+
+def test_ensure_environment_private_other_failure_raises(gh: FakeGh) -> None:
+    # A paid private repo hitting a permission error or a 5xx must not quietly fall
+    # back to repo-level secrets.
+    for error in ("gh: Forbidden (HTTP 403)", "gh: Server Error (HTTP 502)"):
+        gh.configure(env_put_error=error)
+        with pytest.raises(app.SetupError):
+            app.ensure_environment("owner/repo", "main", private=True)
+
+
+_JOB = "jobs:\n  skills-update:\n    runs-on: ubuntu-latest\n"
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "    environment: skills-update\n",
+        '    environment: "skills-update"\n',
+        "    environment: 'skills-update'\n",
+        "    environment:\n      name: skills-update\n",
+        "    environment:  skills-update   # default branch only\n",
+    ],
+    ids=["bare", "double-quoted", "single-quoted", "mapping", "comment"],
+)
+def test_workflow_uses_environment_accepts_forms(gh: FakeGh, snippet: str) -> None:
+    gh.configure(workflow=_JOB + snippet)
+    assert app.workflow_uses_environment("owner/repo", "main") is True
+    (read,) = [a for a in _argvs(gh) if any("/contents/" in x for x in a)]
+    assert any(x.endswith("skills-update.yml?ref=main") for x in read)
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        _JOB,
+        _JOB + "    environment: skills-update-staging\n",
+        _JOB + "    # environment: skills-update\n",
+    ],
+    ids=["absent", "other-name", "commented-out"],
+)
+def test_workflow_uses_environment_false_without_the_line(
+    gh: FakeGh, workflow: str
+) -> None:
+    gh.configure(workflow=workflow)
+    assert app.workflow_uses_environment("owner/repo", "main") is False
+
+
+def test_workflow_uses_environment_false_when_the_file_is_missing(gh: FakeGh) -> None:
+    gh.configure(workflow_missing=True)
+    assert app.workflow_uses_environment("owner/repo", "main") is False
+
+
+def test_leftover_secrets_splits_repo_and_org(gh: FakeGh) -> None:
+    gh.configure(
+        repo_secrets=["SKILLS_UPDATE_TOKEN", "OTHER"],
+        org_visible_secrets=["SKILLS_UPDATE_APP_PRIVATE_KEY", "NPM_TOKEN"],
+    )
+    assert app.leftover_secrets("acme/repo", org_owned=True) == (
+        ["SKILLS_UPDATE_TOKEN"],
+        ["SKILLS_UPDATE_APP_PRIVATE_KEY"],
+    )
+
+
+def test_leftover_secrets_skips_org_lookup_for_a_personal_repo(gh: FakeGh) -> None:
+    gh.configure(repo_secrets=["SKILLS_UPDATE_APP_CLIENT_ID"])
+    assert app.leftover_secrets("owner/repo", org_owned=False) == (
+        ["SKILLS_UPDATE_APP_CLIENT_ID"],
+        [],
+    )
+    assert not any(any("organization-secrets" in x for x in a) for a in _argvs(gh))
+
+
+def test_preflight_reads_default_branch_and_visibility(gh: FakeGh) -> None:
+    gh.configure(default_branch="trunk", private=True)
+    checked = app._preflight("owner/repo", want_root=False)
+    assert checked.default_branch == "trunk"
+    assert checked.private is True
