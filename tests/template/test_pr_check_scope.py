@@ -67,7 +67,11 @@ def test_rule_lists_full_check_paths(path: str) -> None:
 
 def test_rule_names_its_wait_and_lock_helpers() -> None:
     text = RULE.read_text(encoding="utf-8")
-    assert "wait_for_pr_checks.py" in text
+    assert "gh pr checks --watch" in text
+    assert (
+        "`resolve-pr-concerns`' `wait_for_pr_checks.py` when that skill is installed"
+        in text
+    )
     assert "single_flight.py" in text
 
 

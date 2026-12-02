@@ -171,6 +171,9 @@ def test_fallback_sections_recommend_installing(skill: str) -> None:
     if CALLS[skill]:
         assert _INSTALL_LINE in section
         assert "skills-lock.json" in section
+        assert (
+            "latest release tag" in section
+        ), "say what to do without skills-lock.json"
         for callee in CALLS[skill]:
             assert _RECOMMEND in _row(
                 section, callee
@@ -192,8 +195,30 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
         A skill that hands its PR to ``resolve-pr-concerns``.
     """
     row = _row(_fallback_section(skill), "resolve-pr-concerns")
-    for phrase in ('"active": null', "final_review_comment", "final review not run"):
+    for phrase in (
+        '"active": null',
+        "final_review_comment",
+        "final review not run",
+        "unresolved review thread",
+        "awaiting resolution",
+    ):
         assert phrase in row, f"{skill}'s `resolve-pr-concerns` row lacks {phrase!r}"
+
+
+def test_build_from_issue_fallback_uses_the_repos_branch_pattern() -> None:
+    """Without build-from-issue, the branch name follows the repo's own pattern.
+
+    The row names the repo-owned places the pattern lives, not the config file's
+    exact path: a skill's text names only its own config file.
+    """
+    row = _row(_fallback_section("upgrade-deps"), "build-from-issue")
+    for phrase in (
+        "`## Branch pattern`",
+        "`.agents/skill-config/`",
+        "AGENTS.md",
+        "<N>-<slug>",
+    ):
+        assert phrase in row, f"upgrade-deps' `build-from-issue` row lacks {phrase!r}"
 
 
 # --- The agent rule that states the line, and its AGENTS.md pointer ---

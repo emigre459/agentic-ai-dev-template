@@ -824,14 +824,20 @@ def check_external_script_references(skill_dir: Path, body: str) -> None:
 # A run of `../` and the folder it lands on (`../other/SKILL.md` -> "../",
 # "other"), either at a path start (not inside `.../` or a URL) or right after a
 # skill-root prefix: `${VAR}/`, `$VAR/`, `<skill-dir>/`, `./` or `skills/<name>/`.
+# The name ends at `/`, or at `)`, a backtick or a quote that closes a link or a
+# code span (`[x](../other)`, `` `../other` ``); a path followed by a space, as
+# in `git worktree add ../wt main`, is a command argument, not a pointer.
 _PARENT_POINTER_RE = re.compile(
     r"(?:(?<![\w.:/])|(?P<root>\$\{[^}\s]*\}/|\$\w+/|<[^<>\n]*>/|(?<![\w./])\./"
     r"|skills/[^/\s`]+/))"
-    r"(?P<dots>(?:\.\./)+)(?P<name>[A-Za-z0-9_][\w.-]*)/"
+    r"(?P<dots>(?:\.\./)+)(?P<name>[A-Za-z0-9_][\w.-]*)(?:/|(?=[)`'\"]))"
 )
-# A `skills/<name>` folder in prose, with or without a trailing slash; the name
-# ends at `/`, whitespace, a backtick, a quote, `)` or `]`.
-_SKILLS_FOLDER_RE = re.compile(r"(?:^|/)skills/([^/\s`)\]'\"]+)")
+# A `skills/<name>` folder in prose, with or without a trailing slash: after a
+# `/`, or at a word start (line start, whitespace, a backtick, `(` or `[`). The
+# name ends at `/`, whitespace, a backtick, a quote, `)` or `]`.
+_SKILLS_FOLDER_RE = re.compile(
+    r"(?:^|(?<=[\s`(\[])|/)skills/([^/\s`)\]'\"]+)", re.MULTILINE
+)
 # `<other-skill skill dir>` / `<other-skill skill-dir>`: a named skill's folder.
 _NAMED_SKILL_DIR_RE = re.compile(r"<([A-Za-z0-9][\w-]*) skill[ -]dir>")
 # A web URL: a path inside one points at another project, not a local folder.
@@ -841,13 +847,15 @@ _URL_RE = re.compile(r"https?://[^\s)\]>`'\"]+")
 def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[str]:
     """Return every pointer in ``text`` into a folder other than this skill's.
 
-    Three shapes count. A ``../<name>/`` path that leaves ``skill_dir``: at a
-    path start it is read against ``source_dir`` (as is ``./../<name>/``);
+    Three shapes count. A ``../<name>/`` path that leaves ``skill_dir`` (or
+    ``../<name>`` closing a link or code span): at a path start it is read
+    against ``source_dir`` (as is ``./../<name>/``);
     after a skill-root prefix (``${CLAUDE_SKILL_DIR}/``, ``$SKILL_DIR/``,
     ``<skill-dir>/``, ``.agents/skills/<own name>/``) the prefix is dropped and
     it is read against ``skill_dir``. A ``skills/<name>`` folder naming another
-    skill, with or without a trailing slash (``.agents/skills/other``,
-    ``.claude/skills/other/``). And a ``<<name> skill dir>`` or
+    skill, with or without a trailing slash, after a ``/`` or at a word start
+    (``.agents/skills/other``, ``.claude/skills/other/``, ``skills/other/``).
+    And a ``<<name> skill dir>`` or
     ``<<name> skill-dir>`` placeholder naming another skill. Folder names
     holding a placeholder or glob (``.agents/skills/<name>/``) are generic, not
     pointers, and a web URL (another project's skill on GitHub) is skipped.

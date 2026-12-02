@@ -46,7 +46,7 @@ While it waits it names the session holding the lock; every worktree of the repo
 
 ## When a called skill isn't installed
 
-A called skill is missing when it isn't listed by the harness (or its folder is absent from the skills directory). Then do that step as its row says. For a missing skill from this template, tell the user how to get it: install it from the source and ref `skills-lock.json` records for this skill, `npx skills add <source>#<ref> --skill <name>` (the user runs it; this skill never installs tools). For a missing `superpowers:` skill, recommend installing the `superpowers` plugin in the harness (no command: plugin installs differ per harness).
+A called skill is missing when it isn't listed by the harness (or its folder is absent from the skills directory). Then do that step as its row says. For a missing skill from this template, tell the user how to get it: install it from the source and ref `skills-lock.json` records for this skill, `npx skills add <source>#<ref> --skill <name>`; without `skills-lock.json`, use the repo the other skills came from (its README's install line) at its latest release tag (the user runs it; this skill never installs tools). For a missing `superpowers:` skill, recommend installing the `superpowers` plugin in the harness (no command: plugin installs differ per harness).
 
 | Called skill | Without it |
 |---|---|

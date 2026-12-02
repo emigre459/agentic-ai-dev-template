@@ -307,6 +307,37 @@ def test_a_skills_folder_without_a_trailing_slash_fails(tmp_path: Path) -> None:
     assert levels(results, POINTER_CHECK) == ["FAIL"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Read skills/clean-up-kanban/SKILL.md first.",
+        "Read `skills/clean-up-kanban/SKILL.md` first.",
+        "Read (skills/clean-up-kanban/SKILL.md) first.",
+        "Read [skills/clean-up-kanban/SKILL.md] first.",
+        "Intro line.\nskills/clean-up-kanban/SKILL.md holds it.",
+    ],
+)
+def test_a_bare_skills_folder_at_a_word_start_fails(tmp_path: Path, text: str) -> None:
+    skill = make_skill(tmp_path, "my-skill", text)
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1, text
+    assert levels(results, POINTER_CHECK) == ["FAIL"], text
+
+
+@pytest.mark.parametrize(
+    "text", ["See [x](../explain-diff).", "See `../explain-diff`."]
+)
+def test_a_sibling_folder_without_a_trailing_slash_fails(
+    tmp_path: Path, text: str
+) -> None:
+    skill = make_skill(tmp_path, "my-skill", text)
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1, text
+    assert levels(results, POINTER_CHECK) == ["FAIL"], text
+    message = next(r["message"] for r in results if r["check"] == POINTER_CHECK)
+    assert "../explain-diff" in message
+
+
 def test_allowed_tools_is_scanned(tmp_path: Path) -> None:
     skill = make_skill(
         tmp_path,
@@ -366,6 +397,8 @@ def test_a_reference_file_may_point_at_its_own_skill_root(tmp_path: Path) -> Non
         "Skills live in `.agents/skills/<name>/`.",
         "Normalised URLs: https://example.com/a/../b/ resolves to /b/.",
         "Make a sibling worktree with `git worktree add ../wt main`.",
+        "Make a sibling worktree with git worktree add ../wt",
+        "Repo config lives in `.agents/skill-config/my-skill.md` (skill-config/x).",
         "This skill is `.agents/skills/my-skill`; `<my-skill skill-dir>/../my-skill/x`.",
         (
             "Skills live in the canonical `.agents/skills/` dir, read via the "
