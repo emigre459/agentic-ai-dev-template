@@ -32,7 +32,7 @@ git -C "$T" fetch -q origin && git -C "$T" switch -q "$BRANCH" && git -C "$T" pu
 # Dispatch skills-update.yml on a ref, wait for that run to finish, print its id.
 latest() { gh run list -R "$REPO" --workflow skills-update.yml --branch "$1" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty'; }
 dispatch() {
-  before=$(latest "$1"); gh workflow run skills-update.yml -R "$REPO" --ref "$1"
+  before=$(latest "$1"); gh workflow run skills-update.yml -R "$REPO" --ref "$1" >/dev/null   # newer gh prints the run URL
   until r=$(latest "$1") && [ -n "$r" ] && [ "$r" != "$before" ]; do sleep 2; done
   gh run watch "$r" -R "$REPO" >/dev/null 2>&1; echo "$r"
 }
