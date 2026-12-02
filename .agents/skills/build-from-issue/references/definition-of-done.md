@@ -1,11 +1,12 @@
 # Definition-of-done cards: verify the epic, then close it
 
 A **definition-of-done (DoD) card** is the card that checks an epic's End-state and
-closes the epic (`references/kanban-conventions.md` §1b). Every sibling blocks it and it blocks the
-epic, so it enters the ready set once its siblings close (§7 ignores an epic's
-blockers that are its own sub-issues). Building one is verification, not code: this
-file replaces Steps 1a–12 of `SKILL.md` when the target is a DoD card. It also holds
-the rule for any card `build-from-issue` files under an epic (the last section).
+closes the epic (`references/kanban-conventions.md` §1b). Every sibling blocks it and
+it blocks the epic, so it enters the ready set once its siblings close (§7 ignores an
+epic's blockers that are its own sub-issues). Building one is verification, not code:
+this file replaces Steps 1a–12 of `SKILL.md` when the target is a DoD card. It also
+holds the rule for any card `build-from-issue` files under an epic (the last
+section).
 
 ## Contents
 
@@ -73,8 +74,9 @@ later merge can break an item that passed before.
 
 ## At the cap
 
-Gap cards follow the epic child cap like any child (`references/kanban-conventions.md` §1a), so an
-epic at its cap can't take them. Give the user both ways out, with a recommendation:
+Gap cards follow the epic child cap like any child
+(`references/kanban-conventions.md` §1a), so an epic at its cap can't take them. Give
+the user both ways out, with a recommendation:
 
 - **One gap card:** a one-off override recorded in the epic body as
   `Child cap override — YYYY-MM-DD: <N> (<reason>)`, where `<N>` is the epic's
@@ -85,8 +87,9 @@ epic at its cap can't take them. Give the user both ways out, with a recommendat
   only below GitHub's ceiling of 51 children (§1a). At 51, use the escape hatch:
   file the gap card unparented with `Would-be epic: <title>` in its body (the
   §4 orphan sweep (`references/kanban-conventions.md`) nests it once a second
-  card joins), record the moved End-state item in a dated amendment block on this epic, and, with the user's OK,
-  close the DoD card and then the epic, each comment naming the gap card.
+  card joins), record the moved End-state item in a dated amendment block on this
+  epic, and, with the user's OK, close the DoD card and then the epic, each comment
+  naming the gap card.
 - **two or more gap cards:** recommend a successor epic (next section); the override
   stays on offer.
 
@@ -100,8 +103,8 @@ successor epic is only a would-be epic (above).
 1. Create the successor epic and its gap cards through `/plan-issues`: its
    `## Foundation` names this epic, and it gets its own DoD card.
 2. Wire the successor epic as blocked by this epic (dependent = the successor,
-   blocker = this epic's database ID; `references/kanban-conventions.md` §3 epic ordering), and read
-   the edge back.
+   blocker = this epic's database ID; `references/kanban-conventions.md` §3 epic
+   ordering), and read the edge back.
 3. Append a dated amendment block to this epic's body recording which End-state
    items moved to the successor.
 4. With the user's OK, close the DoD card, then close the epic, each with a comment
@@ -136,8 +139,9 @@ item 3's follow-on cards and re-homes, and the gap cards above.
    This prints its number and database ID:
    `gh api repos/<owner>/<repo>/issues/<epic>/sub_issues --paginate --jq '.[] | select(.state=="open") | select(any(.labels[]; .name=="definition-of-done")) | "\(.number) \(.id)"'`.
    **No open DoD card:** offer to create one (`references/kanban-conventions.md` §1b)
-   and create it only with the user's OK. It is blocked by every open sibling, and the DoD → epic edge is wired
-   only if that edge is missing (GitHub refuses a duplicate).
+   and create it only with the user's OK. It is blocked by every open sibling, and
+   the DoD → epic edge is wired only if that edge is missing (GitHub refuses a
+   duplicate).
 4. **Wire** each new or re-homed card to block it (dependent = the DoD card,
    blocker = the card's database ID),
    `gh api -X POST repos/<owner>/<repo>/issues/<dod>/dependencies/blocked_by -F issue_id=<card-db-id>`,

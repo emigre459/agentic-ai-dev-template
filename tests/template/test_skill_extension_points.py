@@ -119,12 +119,21 @@ def test_preflight_names_only_its_own_skill(skill_md: Path) -> None:
 
 
 _EDIT_VERB = r"\b(?:add|create|write|put|edit|modify|update|change|patch|fix|rewrite)\b"
+# A section citation read as a source of rules: a read word or "(" right before a
+# `references/<file>.md` path, then a section mark ("per `references/x.md` §3",
+# "(`references/x.md` §1b)"). A bare path after an edit verb still counts.
+_READ_WORDS = ("per ", "per the ", "see ", "in ", "(", "read ")
+_READ_CITATION = (
+    "(?:"
+    + "|".join(f"(?<={re.escape(w + tick)})" for w in _READ_WORDS for tick in ("", "`"))
+    + r")`?references/[\w.-]+\.md`?\s*§"
+)
 SELF_EDIT_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
-        # A verb and a skill-folder path in the same sentence of one line. A
-        # section citation ("`references/x.md` §3") points at rules to read.
-        _EDIT_VERB + r"[^.\n]*`?references/(?![\w.-]+\.md`?\s*§)",
+        # A verb and a skill-folder path in the same sentence of one line,
+        # unless the path is a read-style section citation.
+        _EDIT_VERB + r"[^.\n]*(?!" + _READ_CITATION + r")`?references/",
         _EDIT_VERB + r"[^.\n]*\.agents/skills/",
         _EDIT_VERB + r"[^.\n]*\.claude/skills",
         _EDIT_VERB + r"[^.\n]*SKILL\.md",
@@ -189,6 +198,8 @@ def self_edit_hits(text: str) -> list[str]:
         "Update `.agents/skills/` as relevant.",
         "Put the new adapter's notes in `references/reviewers/<key>.md`.",
         "Add a §4 rule to `references/kanban-conventions.md`.",
+        "Update `references/kanban-conventions.md` §3 to allow deletes.",
+        "Edit references/kanban-conventions.md §1 to drop the cap.",
         "Fix this skill in place.",
         "Rewrite this skill's Step 3.",
         "If the reviewer is not right, edit this skill to match.",

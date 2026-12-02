@@ -1,6 +1,6 @@
 ---
 name: clean-up-kanban
-description: Kanban hygiene + board-review playbook for the repo's GitHub Project board. Use when running a full or partial board review ("clean up the kanban", "review our issues", "is the board stale?"), when adopting orphaned issues into epics, when writing or refreshing an EPIC body, or when plan-issues / build-from-issue delegate here for the epic-body template and staleness rules. Encodes the board conventions (epic template with product outcome + lifecycle stage, epic child cap + definition-of-done card, three-bucket review, close-don't-delete, amendment blocks, Stage field) — originated in a production repo's 2026-07-07 full-board review.
+description: Kanban hygiene + board-review playbook for the repo's GitHub Project board. Use when running a full or partial board review ("clean up the kanban", "review our issues", "is the board stale?"), when adopting orphaned issues into epics, or when writing or refreshing an EPIC body. Encodes the board conventions (epic template with product outcome + lifecycle stage, epic child cap + definition-of-done card, three-bucket review, close-don't-delete, amendment blocks, Stage field) — originated in a production repo's 2026-07-07 full-board review.
 ---
 
 # Clean Up Kanban
