@@ -8,6 +8,11 @@ name: skills update
 #   SKILLS_UPDATE_APP_CLIENT_ID + SKILLS_UPDATE_APP_PRIVATE_KEY  a GitHub App
 #   SKILLS_UPDATE_TOKEN                                         a fine-grained PAT
 # GITHUB_TOKEN is not an option: its pushes do not trigger CI.
+# The secrets are environment secrets of `skills-update`, whose deployment branch
+# policy allows only the default branch. A run of a modified copy of this workflow
+# from any other branch is refused by the environment, or (without the
+# `environment:` line) sees no secret: either way it can't mint the bot's token and
+# push as the bot. setup_skills_update_app.py creates the environment.
 #
 # `make init` rewrites the local action path below to the remote action at the
 # skills release the new repo starts on; keep the `uses:` line unquoted.
@@ -39,6 +44,7 @@ jobs:
   skills-update:
     name: skills update
     runs-on: ubuntu-latest
+    environment: skills-update
     permissions:
       contents: write
       pull-requests: write
@@ -111,7 +117,7 @@ jobs:
           elif [ -n "${SKILLS_UPDATE_TOKEN:-}" ]; then
             value="$SKILLS_UPDATE_TOKEN"
           else
-            echo "::error::No SKILLS_UPDATE_APP_CLIENT_ID/SKILLS_UPDATE_APP_PRIVATE_KEY (GitHub App) or SKILLS_UPDATE_TOKEN (PAT) secret is set. Set one up with: python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo ${GITHUB_REPOSITORY:-<owner/name>} (add --org <org> for an org-owned repo; see the README, \"Staying up to date\")."
+            echo "::error::No SKILLS_UPDATE_APP_CLIENT_ID/SKILLS_UPDATE_APP_PRIVATE_KEY (GitHub App) or SKILLS_UPDATE_TOKEN (PAT) secret is set in the skills-update environment (or at repo level). Set one up with: python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo ${GITHUB_REPOSITORY:-<owner/name>} (add --org <org> for an org-owned repo). For a PAT, run it with --environment-only, then gh secret set SKILLS_UPDATE_TOKEN --env skills-update. See the README, \"Staying up to date\"."
             exit 1
           fi
           echo "::add-mask::$value"

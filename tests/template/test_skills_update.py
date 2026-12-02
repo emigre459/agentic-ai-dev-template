@@ -1219,6 +1219,14 @@ def test_update_workflow_token_precedence() -> None:
     assert final["with"] == {"token": "${{ steps.token.outputs.value }}"}
 
 
+def test_update_workflow_runs_in_the_skills_update_environment() -> None:
+    # The secrets live in this environment, which only the default branch may use:
+    # a run from any other branch gets no token.
+    (job,) = _workflow("skills-update.yml")["jobs"].values()
+    assert job["environment"] == "skills-update"
+    assert "default branch" in (_WORKFLOWS / "skills-update.yml").read_text()
+
+
 def test_update_workflow_grants_no_actions_write() -> None:
     (job,) = _workflow("skills-update.yml")["jobs"].values()
     assert "actions" not in job["permissions"]
@@ -1347,6 +1355,8 @@ def test_token_step_fails_with_neither_app_nor_pat(
     assert "setup_skills_update_app.py --repo acme/widgets" in shown
     assert "$GITHUB_REPOSITORY" not in shown
     assert "--org <org>" in shown
+    assert "skills-update environment" in shown
+    assert "--environment-only" in shown
     assert out.read_text() == ""
     assert "ghs-default" not in shown
 
