@@ -23,7 +23,7 @@ Stack: none - two small tasks in one script and its test file, well under the st
 ## Review Focus
 
 1. **The env-secrets read fails** (a 403 for a non-admin token, a transient error): the run still exits 0 with the full steps and a "couldn't check" line. Pinned by `test_environment_only_unreadable_env_secrets_prints_full_steps`.
-2. **The PAT is set and so is half an App**: complete, `Nothing to set.` (the PAT works on its own). Pinned in the parametrized all-set test.
+2. **The PAT is set and so is half an App**: NOT complete. The workflow fails on half an App whatever the PAT, so print the missing half plus how to delete the lone App secret. Pinned by `test_environment_only_pat_plus_half_app_is_not_complete` (corrected after the branch review).
 3. **No leftovers**: no removal header and no warning. Pinned by `test_environment_only_no_leftovers_prints_no_warning`.
 4. **App run with leftovers**: the warning appears once, not bulleted, after the commands and before the lane/prove lines. Pinned by `test_main_leftover_warning_prints_once_after_the_commands`.
 5. **Existing tests** that don't configure env secrets must still pass (the fake returns an empty list by default).

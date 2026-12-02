@@ -17,9 +17,11 @@
 - `--environment-only` lists the environment's secret names
   (`gh api --paginate repos/<repo>/environments/skills-update/secrets --jq '.secrets[].name'`),
   names the ones already set, and prints set-up steps only for what's missing:
-  - **complete** (the PAT is set, or both App secrets are): `Nothing to set.`
-  - **half an App** (one of the two App secrets): only the missing App secret's
-    step; no PAT option.
+  - **half an App** (one of the two App secrets), checked first: only the missing
+    App secret's step; no PAT option. The workflow's "Detect configured secrets"
+    step fails on half an App even with the PAT set, so with the PAT also there it
+    adds how to delete the lone App secret to use the PAT alone. Never complete.
+  - **complete** (both App secrets, or the PAT with no App secret): `Nothing to set.`
   - **none set**: today's full steps (a PAT, or an App).
 - The "delete the old key on the App's page" note prints only when the App-key step
   prints.
@@ -48,6 +50,7 @@ for one sentence.
 
 ## Calls made (approved at read-back)
 
-- Half an App prints only the missing App secret's step.
+- Half an App prints only the missing App secret's step, and is never complete,
+  even with the PAT set (found in the branch review: the workflow fails on it).
 - The old-key note is tied to the App-key step.
 - A failed environment-secrets read falls back to the full steps with a note.

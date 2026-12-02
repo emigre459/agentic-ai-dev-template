@@ -1349,21 +1349,30 @@ def _environment_only(args: argparse.Namespace) -> None:
     client_cmd = f"gh secret set {APP_CLIENT_ID_SECRET_NAME} {scope} --body <client-id>"
     key_cmd = f"gh secret set {APP_KEY_SECRET_NAME} {scope} < the-key.pem"
     key_step_shown = False
-    if PAT_SECRET_NAME in have or app_names <= have:
+    lone_app = app_names & have
+    if len(lone_app) == 1:
+        # The workflow fails on half an App even with the PAT set ("Detect
+        # configured secrets"), so this is never complete: show the missing half.
+        if APP_KEY_SECRET_NAME in have:
+            print(
+                f"Set the App's other secret: copy its Client ID from {settings}, "
+                f"then run {client_cmd}."
+            )
+        else:
+            print(
+                f"Set the App's other secret: generate {key} on {settings}, run "
+                f"{key_cmd}, then delete the downloaded file."
+            )
+            key_step_shown = True
+        if PAT_SECRET_NAME in have:
+            (lone,) = lone_app
+            print(
+                "    Until then the nightly run fails, even with "
+                f"{PAT_SECRET_NAME} set. To use the PAT alone instead, delete the "
+                f"lone App secret: gh secret delete {lone} {scope}"
+            )
+    elif PAT_SECRET_NAME in have or app_names <= have:
         print("Nothing to set.")
-    elif APP_KEY_SECRET_NAME in have:
-        # Half an App fails the run until the other half is set; a PAT is beside
-        # the point, so only the missing half is shown.
-        print(
-            f"Set the App's other secret: copy its Client ID from {settings}, then "
-            f"run {client_cmd}."
-        )
-    elif APP_CLIENT_ID_SECRET_NAME in have:
-        print(
-            f"Set the App's other secret: generate {key} on {settings}, run "
-            f"{key_cmd}, then delete the downloaded file."
-        )
-        key_step_shown = True
     else:
         print(
             "Put the secrets in it (each `gh secret set` prompts or reads stdin; never "

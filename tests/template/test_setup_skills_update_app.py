@@ -1391,8 +1391,8 @@ def test_environment_secrets_lists_known_names_in_order(gh: FakeGh) -> None:
 
 @pytest.mark.parametrize(
     "present",
-    [[PAT], [CLIENT_ID, KEY], [PAT, CLIENT_ID]],
-    ids=["pat", "app", "pat+half"],
+    [[PAT], [CLIENT_ID, KEY], [PAT, CLIENT_ID, KEY]],
+    ids=["pat", "app", "both"],
 )
 def test_environment_only_all_set_says_nothing_to_set(
     present: list[str],
@@ -1421,6 +1421,24 @@ def test_environment_only_half_app_prints_only_the_missing_key_step(
     assert _PAT_STEP not in out
     assert _CLIENT_STEP not in out
     assert "Nothing to set." not in out
+
+
+def test_environment_only_pat_plus_half_app_is_not_complete(
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The workflow fails on half an App even with the PAT set (skills-update.yml,
+    # "Detect configured secrets"), so this is not "nothing to set".
+    gh.configure(env_secrets=[PAT, CLIENT_ID])
+    assert _env_only(gh, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Nothing to set." not in out
+    assert _KEY_STEP in out
+    assert (
+        "gh secret delete SKILLS_UPDATE_APP_CLIENT_ID --env skills-update "
+        "--repo owner/repo"
+    ) in out
 
 
 def test_environment_only_half_app_prints_only_the_missing_client_id_step(
