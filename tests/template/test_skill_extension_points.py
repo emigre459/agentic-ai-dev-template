@@ -122,8 +122,9 @@ _EDIT_VERB = r"\b(?:add|create|write|put|edit|modify|update|change|patch|fix|rew
 SELF_EDIT_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
-        # A verb and a skill-folder path in the same sentence of one line.
-        _EDIT_VERB + r"[^.\n]*`?references/",
+        # A verb and a skill-folder path in the same sentence of one line. A
+        # section citation ("`references/x.md` §3") points at rules to read.
+        _EDIT_VERB + r"[^.\n]*`?references/(?![\w.-]+\.md`?\s*§)",
         _EDIT_VERB + r"[^.\n]*\.agents/skills/",
         _EDIT_VERB + r"[^.\n]*\.claude/skills",
         _EDIT_VERB + r"[^.\n]*SKILL\.md",
@@ -187,6 +188,7 @@ def self_edit_hits(text: str) -> list[str]:
         "If the reviewer is wrong, edit this skill to match.",
         "Update `.agents/skills/` as relevant.",
         "Put the new adapter's notes in `references/reviewers/<key>.md`.",
+        "Add a §4 rule to `references/kanban-conventions.md`.",
         "Fix this skill in place.",
         "Rewrite this skill's Step 3.",
         "If the reviewer is not right, edit this skill to match.",
@@ -212,6 +214,7 @@ def test_self_edit_patterns_catch_known_wordings(wording: str) -> None:
         "A config may change this skill's defaults.",
         "Do not ever edit this skill.",
         "You must not, under any circumstances, edit this skill.",
+        "Write the epic body per the `references/kanban-conventions.md` §1 template.",
     ],
 )
 def test_self_edit_patterns_ignore_reads(wording: str) -> None:
@@ -387,9 +390,16 @@ CONFIG_KEYS = {
 }
 
 
+def _skill_text(skill: str) -> str:
+    """Return a skill's ``SKILL.md`` plus its ``references/*.md``, joined."""
+    folder = SKILLS_DIR / skill
+    paths = [folder / "SKILL.md", *sorted((folder / "references").glob("*.md"))]
+    return "\n".join(path.read_text(encoding="utf-8") for path in paths)
+
+
 @pytest.mark.parametrize("skill", sorted(CONFIG_KEYS))
 def test_skill_config_keys_are_kebab_case(skill: str) -> None:
-    text = (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
+    text = _skill_text(skill)
     flat = " ".join(text.split())
     for key in CONFIG_KEYS[skill]:
         assert f"`{key}`" in flat, key
@@ -422,7 +432,7 @@ def test_readme_documents_shared_topic_files() -> None:
 
 def test_clean_up_kanban_examples_are_generic() -> None:
     """A vendored skill names generic artifacts, not one downstream repo's code."""
-    text = (SKILLS_DIR / "clean-up-kanban" / "SKILL.md").read_text(encoding="utf-8")
+    text = _skill_text("clean-up-kanban")
     for downstream in ("BmsSnapshot", "analysis.py", "deepagents"):
         assert downstream not in text, f"replace {downstream!r} with a generic example"
 
