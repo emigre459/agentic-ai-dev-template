@@ -1212,3 +1212,22 @@ def test_re_pin_steps_read_the_tag_only_through_env() -> None:
     setup = _re_pin_step("setup-node")
     assert setup["uses"] == "actions/setup-node@v7"
     assert setup["with"] == {"node-version": "22"}
+
+
+def test_readme_covers_the_automatic_re_pin_and_its_secrets() -> None:
+    readme = " ".join(_readme().split())
+    release = readme.split("## Cutting a release", 1)[1].split("## Prerequisites")[0]
+    for needle in [
+        "re-pin skills",
+        "release-pin-vX.Y.Z",
+        "auto-merge",
+        "setup_skills_update_app.py --repo",
+        "--no-lane",
+        "gh secret list --env skills-update",
+        ".deployment_branch_policy",
+        "24 hours",
+    ]:
+        assert needle in release, needle
+    drift = readme.split("## The drift check", 1)[1].split("## Cutting a release")[0]
+    for needle in ["LAG (warning):", "LAG:", "IN SYNC:", "24 hours"]:
+        assert needle in drift, needle

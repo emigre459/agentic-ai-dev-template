@@ -615,6 +615,18 @@ as a network error, fails the check rather than passing it: re-run the job. In t
 template the check runs offline instead, against its own skills and its own lock,
 `.github/template-skills-lock.json`.
 
+Here it also runs `skills-lock.mjs lag`, which asks GitHub for the latest published
+release and compares it with the ref in the lock:
+
+- `IN SYNC:` the lock's ref is the newest release. The check passes.
+- `NO RELEASE:` no release is published yet. The check passes.
+- `LAG (warning):` a newer release is under 24 hours old. The check passes with a
+  warning annotation, giving the re-pin PR time to merge.
+- `LAG:` the newest release is 24 hours or more ahead of the lock. The check fails.
+  `skills drift` is a required check, so after 24 hours every PR fails it until a
+  re-pin lands; the re-pin PR itself passes.
+- A `gh` error fails the check (exit 2).
+
 When it fails:
 
 - To keep repo-specific behavior, undo the edit and put it in
@@ -700,13 +712,33 @@ So this repo's `.agents/skill-config/release.md` has the `release` skill list th
 skills changed since the last published release, and when a release changes no skill,
 recommend not releasing and leave the draft to collect PRs; you can still release
 anyway. `make init` deletes that file, so a repo made from the template doesn't
-inherit it. The same file adds a follow-up to each release: the `release` skill
-offers to open a PR on a `release-pin-vX.Y.Z` branch that runs `make skills_lock TAG=vX.Y.Z`,
-recording the tag and hashes in `.github/template-skills-lock.json`. Repos made from
-the template start from that tag, with that file as their `skills-lock.json`. Merge it
-like any other PR; it is a separate step because the tag cannot exist before the
-release does. The template keeps no root `skills-lock.json`: the skills CLI hides every
-skill a source repo's root lock lists, so `npx skills add` would find none.
+inherit it. Each release also gets a follow-up, the re-pin: the `re-pin skills` job
+in `release.yml` runs after `publish release`, runs `make skills_lock TAG=vX.Y.Z` on a
+`release-pin-vX.Y.Z` branch (recording the tag and hashes in
+`.github/template-skills-lock.json`), opens the PR "Pin the template's skills to
+vX.Y.Z", turns on auto-merge, so it merges itself once the required checks pass, and
+closes older `release-pin-*` PRs. It skips when a strictly newer release exists.
+Repos made from the template start from that tag, with that file as their
+`skills-lock.json`. It is a separate step because the tag cannot exist before the
+release does. The `release` skill follows that PR to merged and judges the release by
+its publish job. The template keeps no root `skills-lock.json`: the skills CLI hides
+every skill a source repo's root lock lists, so `npx skills add` would find none.
+
+The job pushes with the App or PAT secrets of the `skills-update` environment, so
+they must be set once. Run the setup script, which first restricts the environment to
+the default branch, so run it before any secret is added:
+
+```bash
+python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo <owner/name> --no-lane
+gh api repos/<owner/name>/environments/skills-update --jq .deployment_branch_policy
+gh secret list --env skills-update --repo <owner/name>
+```
+
+The policy must not be null, and the secret list must show the secrets. A PAT works
+with `--environment-only`. Until the secrets are set, the job fails after each
+release, naming the script; the release itself is already out and unaffected. After
+setting them, re-run the job. If a re-pin PR stays unmerged for 24 hours,
+`skills drift` starts failing every PR (see the drift check).
 
 **In your own repo**, the same flow works once it has the release pieces:
 `.github/release-drafter.yml`, the `release-drafter.yml` and `release.yml` workflows,
