@@ -769,9 +769,22 @@ def test_the_template_release_config_follows_the_re_pin_pr() -> None:
     assert "newer release exists" in section
     # A failed auto-merge leaves the PR in place: follow it, never open a second.
     failed = section.split("**It failed to turn on auto-merge**", 1)[1]
-    failed = failed.split("6. **It can't run**", 1)[0]
+    failed = failed.split("6. **Any other", 1)[0]
     assert "already exists" in failed and "gh pr merge <n> --auto --squash" in failed
     assert "git switch" not in failed
+    # After a re-run, wait for it and re-read the job before looking for the PR.
+    assert "gh run watch <run-id> --exit-status" in section
+    assert "only\n   then continue at step 2" in section
+    # Any other job failure is reported, the job re-run once fixed.
+    other = section.split("6. **Any other `re-pin skills` failure**", 1)[1]
+    other = other.split("7. **It can't run**", 1)[0]
+    assert "report the job's error" in other and "re-run the job" in other
+    # The merge may land a moment after green: wait on state, then report.
+    assert "mergeStateStatus" in section and "reviewDecision" in section
+    assert "no-hardcoded-waits" in section
+    # The by-hand PR follows the repo's normal PR rules.
+    by_hand = section.split("7. **It can't run**", 1)[1]
+    assert "pr-check-scope" in by_hand and "green CI" in by_hand
     assert "AskUserQuestion" not in section  # no separate OK to open the fallback PR
     assert "one-off OK" in section  # the fallback PR: the user merges it
     assert (
@@ -975,6 +988,12 @@ def test_re_pin_without_any_secret_fails_and_says_how_to_recover(
     assert "setup_skills_update_app.py" in result.stdout
     assert "already published" in result.stdout
     assert "re-run" in result.stdout
+    assert "--no-lane" in result.stdout
+    assert "--environment-only" in result.stdout
+    assert "gh secret set SKILLS_UPDATE_TOKEN --env skills-update" in result.stdout
+    assert '"Cutting a release"' in result.stdout
+    assert "Staying up to date" not in result.stdout
+    assert "repo level" not in result.stdout
     assert not (tmp_path / "out").exists()
 
 
@@ -1178,6 +1197,37 @@ def test_re_pin_closes_superseded_re_pin_prs(tmp_path: Path) -> None:
     assert "v0.6.0" in closes[0]
 
 
+def test_re_pin_closes_superseded_prs_on_the_existing_pr_path(tmp_path: Path) -> None:
+    others = (
+        '[{"number":5,"headRefName":"release-pin-v0.5.1","isCrossRepository":false},'
+        '{"number":7,"headRefName":"release-pin-v0.6.0","isCrossRepository":false}]'
+    )
+    result, _, gh_log = _run_open_pr(tmp_path, FAKE_OPEN_PR="7", FAKE_OTHER_PINS=others)
+    assert result.returncode == 0, result.stdout + result.stderr
+    closes = [line for line in gh_log.read_text().splitlines() if "pr close" in line]
+    assert len(closes) == 1
+    assert closes[0].startswith("pr close 5 ")
+    assert "#7" in closes[0]
+
+
+def test_re_pin_push_auth_is_the_skills_update_actions_push_step() -> None:
+    action = yaml.safe_load(
+        (_GITHUB / "actions" / "skills-update" / "action.yml").read_text()
+    )
+    (twin,) = [
+        s
+        for s in action["runs"]["steps"]
+        if s.get("name") == "Push with the token input"
+    ]
+    assert _re_pin_step("push-auth")["run"] == twin["run"]
+
+
+def test_re_pin_push_auth_runs_last_before_open_pr() -> None:
+    ids = [s.get("id") for s in _re_pin_job()["steps"]]
+    assert ids.index("setup-node") < ids.index("push-auth")
+    assert ids.index("push-auth") + 1 == ids.index("open-pr")
+
+
 def test_re_pin_never_moves_the_pin_backwards(tmp_path: Path) -> None:
     result, origin, gh_log = _run_open_pr(tmp_path, tag="v0.5.0", FAKE_LATEST="v0.6.0")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -1228,6 +1278,10 @@ def test_readme_covers_the_automatic_re_pin_and_its_secrets() -> None:
         "24 hours",
     ]:
         assert needle in release, needle
+    assert "There is no re-pin step" not in readme
+    own_repo = release.split("**In your own repo**", 1)[1]
+    assert "does nothing in your repo" in " ".join(own_repo.split())
+    assert "environment: skills-update" in own_repo
     drift = readme.split("## The drift check", 1)[1].split("## Cutting a release")[0]
     for needle in ["LAG (warning):", "LAG:", "IN SYNC:", "24 hours"]:
         assert needle in drift, needle

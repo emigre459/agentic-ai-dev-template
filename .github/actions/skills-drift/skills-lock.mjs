@@ -593,6 +593,19 @@ async function write(root, { tag }) {
   return 0;
 }
 
+/** True when both are `vX.Y.Z` tags and `pinned` is strictly higher than `latest` (numeric per component). */
+function isHigherRelease(pinned, latest) {
+  const semver = /^v(\d+)\.(\d+)\.(\d+)$/;
+  const a = semver.exec(pinned ?? '');
+  const b = semver.exec(latest);
+  if (!a || !b) return false;
+  for (let i = 1; i <= 3; i += 1) {
+    const diff = Number(a[i]) - Number(b[i]);
+    if (diff !== 0) return diff > 0;
+  }
+  return false;
+}
+
 /** Compare the template lock's pin with the newest published release; return the exit code. */
 async function lag(root) {
   const lock = await readLock(root, { template: true });
@@ -629,6 +642,12 @@ async function lag(root) {
   }
   if (pinned === tag) {
     console.log(`IN SYNC: ${TEMPLATE_LOCK_FILE} is pinned to ${tag}, the newest release.`);
+    return 0;
+  }
+  if (isHigherRelease(pinned, tag)) {
+    console.log(
+      `IN SYNC: ${TEMPLATE_LOCK_FILE} is pinned to ${pinned}, ahead of ${tag}, the release marked latest.`,
+    );
     return 0;
   }
   const hours = Math.max(0, Math.floor((Date.now() - publishedAt) / 3_600_000));

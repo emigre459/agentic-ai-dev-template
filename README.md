@@ -754,7 +754,11 @@ jq -c '.[]' labels.json | while read -r l; do gh label create "$(jq -r .name <<<
 rm labels.json
 ```
 
-There is no re-pin step, which only the template has. Without a published release
+A copied `release.yml` carries the `re-pin skills` job, which does nothing in your
+repo: it needs `.github/template-skills-lock.json`, which only the template has. Its
+`environment: skills-update` line makes GitHub create that environment if it doesn't
+exist. If you don't want that, run the setup script's `--environment-only` yourself, or
+delete the `re-pin` job from your copy. Without a published release
 yet, let the `release` skill create the `v0.0.0` baseline (above).
 
 ## Prerequisites

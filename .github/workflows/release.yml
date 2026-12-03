@@ -198,11 +198,17 @@ jobs:
           elif [ -n "${SKILLS_UPDATE_TOKEN:-}" ]; then
             value="$SKILLS_UPDATE_TOKEN"
           else
-            echo "::error::No SKILLS_UPDATE_APP_CLIENT_ID/SKILLS_UPDATE_APP_PRIVATE_KEY (GitHub App) or SKILLS_UPDATE_TOKEN (PAT) secret is set in the skills-update environment (or at repo level). The release is already published; only the re-pin PR is missing. Set one up with: python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo ${GITHUB_REPOSITORY:-<owner/name>} (add --org <org> for an org-owned repo), then re-run this job (Actions -> this run -> Re-run jobs -> re-pin skills). See the README, \"Staying up to date\"."
+            echo "::error::No SKILLS_UPDATE_APP_CLIENT_ID/SKILLS_UPDATE_APP_PRIVATE_KEY (GitHub App) or SKILLS_UPDATE_TOKEN (PAT) secret is set in the skills-update environment. The release is already published; only the re-pin PR is missing. Set one up with: python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo ${GITHUB_REPOSITORY:-<owner/name>} --no-lane (add --org <org> for an org-owned repo). For a PAT, run the same script with --environment-only, then: gh secret set SKILLS_UPDATE_TOKEN --env skills-update. Then re-run this job (Actions -> this run -> Re-run jobs -> re-pin skills). See the README, \"Cutting a release\" (the \"In this template\" part)."
             exit 1
           fi
           echo "::add-mask::$value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
+      # `make skills_lock` runs a stdlib-only Node script (no npx), so it needs Node only.
+      - uses: actions/setup-node@v7
+        id: setup-node
+        if: steps.template.outputs.has_lock == 'true'
+        with:
+          node-version: "22"
       # Checkout stored the workflow's GITHUB_TOKEN as an extraheader, so a push
       # would go out as that token, whose pushes do not trigger CI. Replace it with
       # the chosen token (same script as the skills-update action's push step).
@@ -222,12 +228,6 @@ jobs:
           # An empty value resets any header the checkout stored in an included config.
           git config --local --add "$key" ""
           git config --local --add "$key" "AUTHORIZATION: basic $encoded"
-      # `make skills_lock` runs the skills CLI through npx.
-      - uses: actions/setup-node@v7
-        id: setup-node
-        if: steps.template.outputs.has_lock == 'true'
-        with:
-          node-version: "22"
       # Re-pin the lock to the release just published, open the PR and turn on
       # auto-merge, then close the older re-pin PRs this one supersedes. Never moves
       # the pin backwards: a run for a release that is no longer the newest does
@@ -277,6 +277,17 @@ jobs:
             exit 0
           fi
 
+          # Older re-pin PRs from this repository are superseded by PR $1.
+          close_superseded() {
+            local others old
+            others="$(gh pr list --state open --json number,headRefName,isCrossRepository --limit 100 \
+              --jq ".[] | select((.isCrossRepository | not) and (.headRefName | startswith(\"release-pin-\")) and .headRefName != \"${branch}\") | .number")"
+            for old in $others; do
+              gh pr close "$old" --delete-branch --comment "Superseded by #$1 (${TAG})." \
+                || echo "::warning::Could not close superseded re-pin PR #${old}."
+            done
+          }
+
           # --head matches the branch name only, so keep PRs from this repository.
           existing="$(gh pr list --head "$branch" --base "$BASE" --state open \
             --json number,isCrossRepository \
@@ -287,6 +298,7 @@ jobs:
               exit 1
             fi
             echo "PR #${existing} already open for ${TAG}; auto-merge is on."
+            close_superseded "$existing"
             summary "Re-pin PR #${existing} for ${TAG} was already open; auto-merge is on."
             exit 0
           fi
@@ -305,12 +317,6 @@ jobs:
             exit 1
           fi
 
-          # Older re-pin PRs from this repository are superseded by this one.
-          others="$(gh pr list --state open --json number,headRefName,isCrossRepository --limit 100 \
-            --jq ".[] | select((.isCrossRepository | not) and (.headRefName | startswith(\"release-pin-\")) and .headRefName != \"${branch}\") | .number")"
-          for old in $others; do
-            gh pr close "$old" --delete-branch --comment "Superseded by #${number} (${TAG})." \
-              || echo "::warning::Could not close superseded re-pin PR #${old}."
-          done
+          close_superseded "$number"
 
           summary "Re-pin PR for ${TAG}: ${url} (auto-merge on)."

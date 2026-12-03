@@ -937,6 +937,20 @@ def test_lag_passes_when_the_lock_is_on_the_newest_release(tmp_path: Path) -> No
     assert "IN SYNC:" in result.stdout
 
 
+def test_lag_is_in_sync_when_the_lock_is_ahead_of_latest(tmp_path: Path) -> None:
+    _template_lock_repo(tmp_path, "v0.6.0")
+    result = _lag(tmp_path, _release("v0.5.0", 100))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith("IN SYNC:")
+
+
+def test_lag_compares_versions_numerically_when_ahead(tmp_path: Path) -> None:
+    _template_lock_repo(tmp_path, "v0.10.0")
+    result = _lag(tmp_path, _release("v0.9.0", 100))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith("IN SYNC:")
+
+
 def test_lag_warns_while_the_newest_release_is_under_a_day_old(
     tmp_path: Path,
 ) -> None:
