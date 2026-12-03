@@ -39,6 +39,8 @@ def test_initialize_python_promotes_and_prunes(template_tree: Path) -> None:
     )
     assert not (template_tree / "stacks").exists()
     assert (template_tree / "pyproject.toml").exists()
+    # the seeded repo pins a Python minor, not a patch (test_python_pin.py)
+    assert (template_tree / ".python-version").read_text().strip() == "3.13"
     assert (template_tree / "src" / "acme_svc" / "greeting.py").exists()
     assert not (template_tree / "src" / "example_app").exists()
     assert (template_tree / "Makefile").exists()

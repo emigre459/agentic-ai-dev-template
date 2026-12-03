@@ -1,14 +1,13 @@
-"""The pinned Python must install on every Ubuntu image GitHub's runners use.
+"""``.python-version`` pins a Python MINOR, never a patch.
 
 CI reads ``.python-version`` into ``actions/setup-python``, which only installs
-versions built for the runner's OS image. When ``ubuntu-latest`` moved to a new
-Ubuntu release, a patch pinned before that release had no build there and every
-Python job failed at setup. Seeded repos copy this pin at ``make init``, so the
-template's pin is what has to stay installable.
-
-Pick the LOWEST patch that has a build on every current image, not the newest:
-developers' ``uv`` installs the same pin locally, and an older ``uv`` only knows
-the releases that existed when it was built.
+patches built for the runner's OS image. A patch pin breaks whenever an image lacks
+that patch (when ``ubuntu-latest`` moved to a new Ubuntu release, every Python job
+failed at setup), and an older local ``uv`` knows only the patches released before
+it was built, so no single patch suits both. A minor pin (``3.13``) lets
+setup-python take the newest patch built for each image and lets a developer's
+``uv`` use any 3.13 it has; ``requires-python`` sets the floor. Seeded repos copy
+this pin at ``make init``.
 """
 
 from __future__ import annotations
@@ -44,54 +43,47 @@ def _version(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split("."))
 
 
-def test_both_python_version_files_pin_the_same_patch() -> None:
-    assert re.fullmatch(r"3\.\d+\.\d+", _pin())
+def _violated_clause(version: str, path: Path) -> str | None:
+    """Return the ``requires-python`` clause of ``path`` that ``version`` breaks."""
+    spec = tomllib.loads(path.read_text())["project"]["requires-python"]
+    for clause in spec.split(","):
+        match = re.fullmatch(r"\s*(>=|<)\s*([\d.]+)\s*", clause)
+        assert match, f"{path.name}: unexpected requires-python clause {clause!r}"
+        op, bound = match.groups()
+        ok = (
+            _version(version) >= _version(bound)
+            if op == ">="
+            else _version(version) < _version(bound)
+        )
+        if not ok:
+            return clause.strip()
+    return None
 
 
-def test_the_pin_satisfies_requires_python() -> None:
-    pin = _version(_pin())
-    for path in _PYPROJECTS:
-        spec = tomllib.loads(path.read_text())["project"]["requires-python"]
-        for clause in spec.split(","):
-            match = re.fullmatch(r"\s*(>=|<)\s*([\d.]+)\s*", clause)
-            assert match, f"{path.name}: unexpected requires-python clause {clause!r}"
-            op, bound = match.groups()
-            ok = pin >= _version(bound) if op == ">=" else pin < _version(bound)
-            assert ok, f"{path.name}: pin {_pin()} violates {spec!r}"
+def test_both_python_version_files_pin_the_same_minor() -> None:
+    assert re.fullmatch(r"3\.\d+", _pin()), (
+        f".python-version is {_pin()!r}: pin the minor (e.g. '3.13') so CI's "
+        "setup-python can take the newest patch built for each runner image"
+    )
 
 
-def _linux_images(entry: dict) -> set[str]:
-    return {
-        f["platform_version"]
-        for f in entry["files"]
-        if f["platform"] == "linux" and f["arch"] == "x64" and f.get("platform_version")
-    }
-
-
-def test_the_pin_installs_on_every_current_ubuntu_image() -> None:
+def test_newest_patch_of_the_pinned_minor_satisfies_requires_python() -> None:
     try:
         with urllib.request.urlopen(_MANIFEST, timeout=20) as response:  # nosec B310
             manifest = json.load(response)
     except (urllib.error.URLError, TimeoutError) as exc:
         pytest.skip(f"setup-python's version manifest is unreachable: {exc}")
-    pin = _pin()
-    minor = pin.rsplit(".", 1)[0] + "."
-    releases = {
-        e["version"]: _linux_images(e)
+    prefix = _pin() + "."
+    patches = [
+        e["version"]
         for e in manifest
-        if e["version"].startswith(minor) and re.fullmatch(r"[\d.]+", e["version"])
-    }
-    assert pin in releases, f"{pin} is not in setup-python's manifest"
-    # The newest patch is built for exactly the images setup-python still supports;
-    # older patches may list retired ones (e.g. 20.04).
-    current = releases[max(releases, key=_version)]
-    missing = current - releases[pin]
-    covering = sorted(
-        (v for v, images in releases.items() if images >= current), key=_version
-    )
-    assert not missing, (
-        f"Python {pin} has no setup-python build for Ubuntu {sorted(missing)}, so CI "
-        f"fails at setup on those runners. Pin the LOWEST patch built for every "
-        f"image -- {covering[0] if covering else 'none yet'} -- in both "
-        ".python-version files (an older local uv may not know newer patches)."
-    )
+        if e["version"].startswith(prefix) and re.fullmatch(r"[\d.]+", e["version"])
+    ]
+    assert patches, f"no {_pin()}.x release in setup-python's manifest"
+    newest = max(patches, key=_version)
+    for path in _PYPROJECTS:
+        clause = _violated_clause(newest, path)
+        assert clause is None, (
+            f"CI would install Python {newest}, which {path.name}'s requires-python "
+            f"clause {clause!r} rejects"
+        )

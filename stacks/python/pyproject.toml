@@ -19,7 +19,7 @@ dependencies = [
 # Dependabot opens a PR for the next line (uv-build minor exception in
 # .github/dependabot.yml) or CI warns the range "does not contain the current uv
 # version", whichever comes first.
-requires = ["uv_build>=0.13.0,<0.14.0"]
+requires = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
