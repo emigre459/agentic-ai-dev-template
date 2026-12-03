@@ -53,10 +53,13 @@ re-pin included, with no human involvement after the release OK.
 
 - `release.yml` ships to seeded repos (README, "In your own repo"), so the new job
   must be a no-op there: skip when `.github/template-skills-lock.json` is absent.
-- Secrets live in the `skills-update` environment, whose deployment branch policy
-  allows only the default branch. `release.yml` runs only from `main`, so its job can
-  use it (`environment: {name: skills-update, deployment: false}`, as
-  `skills-update.yml` does).
+- Secrets live in the `skills-update` environment, which should allow only the
+  default branch. `release.yml` runs only from `main`, so its job can use it
+  (`environment: {name: skills-update, deployment: false}`, as `skills-update.yml`
+  does). **On the template repo today the environment exists with no deployment
+  branch policy** (`deployment_branch_policy: null`, checked 2026-12-03), so secrets
+  put in it now would reach any branch. `setup_skills_update_app.py` sets the policy;
+  the README step runs it first and checks the policy before any secret is added.
 - The release tag is pushed by a person and is lightweight (no date), so git alone
   can't tell a release's age.
 - `skills-lock.mjs` is stdlib-only Node (no `npm install`). Default-lane Python tests
@@ -115,6 +118,11 @@ re-pin included, with no human involvement after the release OK.
        body naming the release and saying the PR merges itself once its checks pass.
      - `gh pr merge <n> --auto --squash`. If that fails, the job fails and prints
        the command to run by hand.
+     - **Superseded re-pin PRs** (my call, from the builder check): close every other
+       open `release-pin-*` PR from this repo with a comment naming the new one, and
+       delete its branch. Back-to-back releases (v0.4.0, v0.4.1) would otherwise
+       leave two PRs editing the same lock lines, and the older one landing last
+       would move the pin backwards.
   6. Write the PR URL (or the reason nothing was opened) to the step summary.
 - The tag reaches every script only through `env`, never `${{ }}` in `run:`.
 
@@ -137,6 +145,10 @@ re-pin included, with no human involvement after the release OK.
     - **Differs, 24 hours or older** → fail (exit 1), naming both tags and the
       remedy: merge the re-pin PR, or re-run the release workflow's `re-pin skills`
       job, or `make skills_lock TAG=<tag>` in a PR.
+  - Blocking is intended: `skills drift` is a required check, so after 24 hours
+    every PR fails it until a re-pin lands (the card's ask). The re-pin PR itself
+    passes (its lock is in sync), and any PR can carry the re-pin itself with
+    `make skills_lock TAG=<tag>`.
     - **Any other `gh` failure** or an unreadable answer → exit 2, failing the job.
 - `.github/actions/skills-drift/action.yml`: in template mode, after the existing
   `check --template`, run `lag` with `GH_TOKEN` set to the job's own token. Consumer
@@ -144,6 +156,16 @@ re-pin included, with no human involvement after the release OK.
   both (the builder picks the mechanism).
 - The check sees `tag_name` from the API, so it needs no tag fetch beyond what the
   job already does.
+
+### 3a. The `release` skill's Step 5 (`.agents/skills/release/SKILL.md`)
+
+My call, from the builder check: `gh run watch --exit-status` fails when any job
+fails, and Step 5 says "if the run fails, report and stop", so a failed re-pin job
+would stop the skill before the re-pin recovery below. Step 5 changes so the release
+is judged by the `publish release` job: if it succeeded, the release is out and the
+skill goes on to Step 6 even when a later job failed (report that job's failure;
+the template's notes handle the re-pin job). If `publish release` failed, stop as
+today. Consumer repos are unaffected in practice: their re-pin job is skipped.
 
 ### 3. The template's release notes (`.agents/skill-config/release.md`)
 
@@ -195,6 +217,7 @@ required.
 - `tests/template/test_skills_lock.py`: `lag` with a fake `GH_CMD` for in sync,
   warning window, failing, no release (404), and `gh` error; `action.yml` runs `lag`
   in template mode only.
+- The release skill's Step 5 judges the release by the `publish release` job.
 - The release notes' wording: follows the workflow's PR, never merges or turns on
   auto-merge itself, re-runs the job after secrets are set, the fallback.
 - README: the secrets setup command and the lag behavior.
@@ -208,7 +231,9 @@ required.
 
 ## Live test (after merge, needs the secrets)
 
-The next release proves the job end to end: the re-pin PR opens under the App, its
-CI runs, and auto-merge lands it. One live unknown: the live `main` ruleset has
+First, set the environment's branch policy and the secrets (README step) and check
+`gh api repos/<owner/name>/environments/skills-update --jq .deployment_branch_policy`
+is not null. Then the next release proves the job end to end: the re-pin PR opens
+under the App, its CI runs, and auto-merge lands it. One live unknown: the live `main` ruleset has
 `require_extra_approval_for_unattributed_changes: true`, which might hold a
 bot-authored PR for approval. If it does, the fix is a ruleset decision for the user.
