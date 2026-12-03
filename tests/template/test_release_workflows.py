@@ -35,7 +35,9 @@ def _drafter_step(
     workflow: dict[Any, Any], step_id: str | None = None
 ) -> dict[str, Any]:
     """Return the one release-drafter step, or the one with ``step_id``."""
-    (job,) = workflow["jobs"].values()
+    jobs = workflow["jobs"]
+    # release.yml has a second job (re-pin); release-drafter.yml has only one.
+    job = jobs["release"] if "release" in jobs else next(iter(jobs.values()))
     (step,) = [
         s
         for s in job["steps"]
@@ -95,7 +97,7 @@ def test_release_requires_summary_and_publishes() -> None:
 
     # Publishing tags the release target: only ever from main, never from a
     # branch run that would pin consumers to unmerged code.
-    (job,) = workflow["jobs"].values()
+    job = workflow["jobs"]["release"]
     assert job["if"] == "github.ref == 'refs/heads/main'"
 
     step = _drafter_step(workflow, "drafter")
@@ -159,8 +161,9 @@ def test_no_changelog_remains() -> None:
 
 
 def _release_steps() -> list[dict[str, Any]]:
-    (job,) = _load_workflow("release.yml")["jobs"].values()
-    steps: list[dict[str, Any]] = job["steps"]
+    steps: list[dict[str, Any]] = _load_workflow("release.yml")["jobs"]["release"][
+        "steps"
+    ]
     return steps
 
 
@@ -795,3 +798,154 @@ def test_release_skill_catches_dependabot_picking_the_bump() -> None:
     assert "gh label create skip-release" in step2
     assert "app/dependabot" in step2
     assert "--remove-label" in step2
+
+
+# --- the re-pin job: skeleton, template gate and token --------------------------
+
+_HAS_LOCK = "steps.template.outputs.has_lock == 'true'"
+
+
+def _re_pin_job() -> dict[str, Any]:
+    job: dict[str, Any] = _load_workflow("release.yml")["jobs"]["re-pin"]
+    return job
+
+
+def _re_pin_step(step_id: str) -> dict[str, Any]:
+    (step,) = [s for s in _re_pin_job()["steps"] if s.get("id") == step_id]
+    return step
+
+
+def _run_step(
+    step_id: str, tmp_path: Path, env: dict[str, str], cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # nosec B603 B607 -- the workflow's own step script
+        ["bash", "-euo", "pipefail", "-c", _re_pin_step(step_id)["run"]],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd or tmp_path,
+        env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(tmp_path / "out"), **env},
+    )
+
+
+def _outputs(tmp_path: Path) -> dict[str, str]:
+    out = tmp_path / "out"
+    lines = out.read_text().splitlines() if out.exists() else []
+    return dict(line.split("=", 1) for line in lines)
+
+
+def test_release_job_exposes_the_published_tag() -> None:
+    job = _load_workflow("release.yml")["jobs"]["release"]
+    assert job["outputs"]["tag"] == "${{ steps.drafter.outputs.tag_name }}"
+
+
+def test_re_pin_job_wiring() -> None:
+    job = _re_pin_job()
+    assert job["name"] == "re-pin skills"
+    assert job["needs"] in ("release", ["release"])
+    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["environment"] == {"name": "skills-update", "deployment": False}
+    assert job["permissions"] == {"contents": "read"}
+    steps = job["steps"]
+    assert steps[0]["uses"] == "actions/checkout@v7"
+    assert steps[0]["with"] == {"ref": "main", "fetch-depth": 0, "fetch-tags": True}
+    (template_at,) = [i for i, s in enumerate(steps) if s.get("id") == "template"]
+    for step in steps[template_at + 1 :]:
+        assert _HAS_LOCK in step["if"], step
+    app = _re_pin_step("app")
+    assert app["uses"] == "actions/create-github-app-token@v3"
+    assert app["with"]["permission-contents"] == "write"
+    assert app["with"]["permission-pull-requests"] == "write"
+    assert "steps.secrets.outputs.has_app == 'true'" in app["if"]
+    runs = "\n".join(s["run"] for s in steps if "run" in s)
+    assert "${{" not in runs
+    assert "github.repository" not in runs
+
+
+def test_re_pin_secrets_reach_only_their_steps() -> None:
+    workflow = _load_workflow("release.yml")
+    assert "secrets." not in str(workflow.get("env", {}))
+    job = _re_pin_job()
+    assert "secrets." not in str(job.get("env", {}))
+    assert "secrets." not in str(workflow["jobs"]["release"])
+    holders = {
+        s["id"]
+        for s in job["steps"]
+        if "secrets." in str(s.get("env", {})) + str(s.get("with", {}))
+    }
+    assert holders == {"secrets", "app", "token"}
+    for step in job["steps"]:
+        assert "secrets." not in str(step.get("run", ""))
+
+
+@pytest.mark.parametrize("has_lock", [True, False])
+def test_re_pin_template_gate(tmp_path: Path, has_lock: bool) -> None:
+    if has_lock:
+        (tmp_path / ".github").mkdir()
+        (tmp_path / ".github" / "template-skills-lock.json").write_text("{}")
+    result = _run_step("template", tmp_path, {})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _outputs(tmp_path) == {"has_lock": "true" if has_lock else "false"}
+    if has_lock:
+        assert "::notice" not in result.stdout
+    else:
+        assert "::notice::" in result.stdout
+        assert ".github/template-skills-lock.json" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("app_id", "key", "pat", "app", "expected"),
+    [
+        ("id", "key", "", "tok", ("app", "tok")),
+        ("id", "key", "pat", "tok", ("app", "tok")),
+        ("", "", "pat", "", ("pat", "pat")),
+    ],
+    ids=["app", "app-beats-pat", "pat-alone"],
+)
+def test_re_pin_secret_probe_and_token_choice(
+    tmp_path: Path,
+    app_id: str,
+    key: str,
+    pat: str,
+    app: str,
+    expected: tuple[str, str],
+) -> None:
+    probe = _run_step(
+        "secrets", tmp_path, {"APP_CLIENT_ID": app_id, "APP_KEY": key, "PAT": pat}
+    )
+    assert probe.returncode == 0, probe.stdout + probe.stderr
+    assert _outputs(tmp_path) == {
+        "has_app": "true" if app_id else "false",
+        "has_pat": "true" if pat else "false",
+    }
+    (tmp_path / "out").unlink()
+    chosen = _run_step(
+        "token", tmp_path, {"APP_TOKEN": app, "SKILLS_UPDATE_TOKEN": pat}
+    )
+    assert chosen.returncode == 0, chosen.stdout + chosen.stderr
+    assert _outputs(tmp_path) == {"value": expected[1]}
+    assert f"::add-mask::{expected[1]}" in chosen.stdout
+
+
+@pytest.mark.parametrize(
+    ("app_id", "key"), [("id", ""), ("", "key")], ids=["only-id", "only-key"]
+)
+def test_re_pin_half_an_app_fails_the_probe(
+    tmp_path: Path, app_id: str, key: str
+) -> None:
+    result = _run_step(
+        "secrets", tmp_path, {"APP_CLIENT_ID": app_id, "APP_KEY": key, "PAT": "pat"}
+    )
+    assert result.returncode == 1
+    assert "::error::" in result.stdout
+
+
+def test_re_pin_without_any_secret_fails_and_says_how_to_recover(
+    tmp_path: Path,
+) -> None:
+    result = _run_step("token", tmp_path, {"APP_TOKEN": "", "SKILLS_UPDATE_TOKEN": ""})
+    assert result.returncode == 1
+    assert "setup_skills_update_app.py" in result.stdout
+    assert "already published" in result.stdout
+    assert "re-run" in result.stdout
+    assert not (tmp_path / "out").exists()

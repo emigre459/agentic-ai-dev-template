@@ -4,7 +4,9 @@ name: release
 # Run workflow, with a one-paragraph summary and the version you approved. It
 # publishes the draft that release-drafter keeps up to date onto that tag, with
 # the summary as the release's header, but only if release-drafter still
-# resolves that version and the tag is at main's head.
+# resolves that version and the tag is at main's head. After publishing, the
+# `re-pin skills` job opens the re-pin PR in the template; it does nothing in a
+# repo without .github/template-skills-lock.json.
 
 on:
   workflow_dispatch:
@@ -35,6 +37,8 @@ jobs:
     # branch run that would pin consumers to unmerged code.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.drafter.outputs.tag_name }}
     steps:
       # Resolve the version release-drafter would publish, writing nothing.
       - uses: release-drafter/release-drafter@v7
@@ -112,3 +116,90 @@ jobs:
             echo
             printf '%s\n' "${SUMMARY}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Runs only after the release is published. The job's own token only reads; every
+  # write uses the App or PAT token chosen below, whose pushes trigger CI (the
+  # workflow's GITHUB_TOKEN pushes do not). The secrets are environment secrets of
+  # `skills-update` (see skills-update.yml); deployment: false uses them without a
+  # deployment record per run, and the environment's branch rule allows main only.
+  re-pin:
+    name: re-pin skills
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: skills-update
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+      # Only the template pins its skills to its own releases. A job-level `if:`
+      # runs before checkout, so the test is a step output; every later step is
+      # gated on it, so a repo without the lock needs no secrets.
+      - name: Detect the template's skills lock
+        id: template
+        run: |
+          if test -f .github/template-skills-lock.json; then
+            echo "has_lock=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_lock=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No .github/template-skills-lock.json: this repo does not pin skills to its releases, so there is nothing to re-pin."
+          fi
+      # Secrets are handed to exactly one step each and never put in job or workflow
+      # env. This probe sees the secrets and writes only booleans (an unset secret
+      # is ""). Half an App is a misconfiguration: the run fails rather than
+      # quietly falling back to another token.
+      - name: Detect configured secrets
+        id: secrets
+        if: steps.template.outputs.has_lock == 'true'
+        env:
+          APP_CLIENT_ID: ${{ secrets.SKILLS_UPDATE_APP_CLIENT_ID }}
+          APP_KEY: ${{ secrets.SKILLS_UPDATE_APP_PRIVATE_KEY }}
+          PAT: ${{ secrets.SKILLS_UPDATE_TOKEN }}
+        run: |
+          has_app=false
+          if [ -n "${APP_CLIENT_ID:-}" ] && [ -n "${APP_KEY:-}" ]; then
+            has_app=true
+          elif [ -n "${APP_CLIENT_ID:-}" ] || [ -n "${APP_KEY:-}" ]; then
+            echo "::error::Only one of SKILLS_UPDATE_APP_CLIENT_ID and SKILLS_UPDATE_APP_PRIVATE_KEY is set. Set both to use the GitHub App, or delete the one that is set."
+            exit 1
+          fi
+          has_pat=false
+          if [ -n "${PAT:-}" ]; then has_pat=true; fi
+          echo "has_app=$has_app" >> "$GITHUB_OUTPUT"
+          echo "has_pat=$has_pat" >> "$GITHUB_OUTPUT"
+      - name: Mint a GitHub App token
+        id: app
+        if: >-
+          steps.template.outputs.has_lock == 'true'
+          && steps.secrets.outputs.has_app == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.SKILLS_UPDATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKILLS_UPDATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # App token, else the PAT, else fail: the workflow's GITHUB_TOKEN is no
+      # fallback, because its pushes do not trigger the PR's CI.
+      - name: Choose the token
+        id: token
+        if: steps.template.outputs.has_lock == 'true'
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          SKILLS_UPDATE_TOKEN: ${{ secrets.SKILLS_UPDATE_TOKEN }}
+        run: |
+          if [ -n "${APP_TOKEN:-}" ]; then
+            value="$APP_TOKEN"
+          elif [ -n "${SKILLS_UPDATE_TOKEN:-}" ]; then
+            value="$SKILLS_UPDATE_TOKEN"
+          else
+            echo "::error::No SKILLS_UPDATE_APP_CLIENT_ID/SKILLS_UPDATE_APP_PRIVATE_KEY (GitHub App) or SKILLS_UPDATE_TOKEN (PAT) secret is set in the skills-update environment (or at repo level). The release is already published; only the re-pin PR is missing. Set one up with: python3 .agents/skills/upgrade-deps/scripts/setup_skills_update_app.py --repo ${GITHUB_REPOSITORY:-<owner/name>} (add --org <org> for an org-owned repo), then re-run this job (Actions -> this run -> Re-run jobs -> re-pin skills). See the README, \"Staying up to date\"."
+            exit 1
+          fi
+          echo "::add-mask::$value"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
