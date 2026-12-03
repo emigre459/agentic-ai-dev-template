@@ -765,6 +765,13 @@ def test_the_template_release_config_follows_the_re_pin_pr() -> None:
         "resolve-pr-concerns",
     ]:
         assert needle in section, needle
+    # A newer release: the job passes with no PR; an empty PR list has a branch.
+    assert "newer release exists" in section
+    # A failed auto-merge leaves the PR in place: follow it, never open a second.
+    failed = section.split("**It failed to turn on auto-merge**", 1)[1]
+    failed = failed.split("6. **It can't run**", 1)[0]
+    assert "already exists" in failed and "gh pr merge <n> --auto --squash" in failed
+    assert "git switch" not in failed
     assert "AskUserQuestion" not in section  # no separate OK to open the fallback PR
     assert "one-off OK" in section  # the fallback PR: the user merges it
     assert (

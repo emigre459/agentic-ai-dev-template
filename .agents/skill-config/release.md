@@ -46,12 +46,18 @@ opens a PR and turns on auto-merge. The skill only follows it; it never merges.
    (`gh pr view <n> --json state,mergedAt`). Auto-merge lands it. If a check fails,
    report it and fix it like any PR (`pr-check-scope`, then `resolve-pr-concerns`
    where it's installed).
-3. **It was already pinned** (the job says so): report it, done.
+3. **No PR was needed**: the job says it was already pinned, or that a newer
+   release exists ("not moving the pin backwards"). Report it, done. An empty
+   `gh pr list` result means one of these; check the job's summary to be sure.
 4. **It failed for missing secrets** (the error names `setup_skills_update_app.py`):
    say so, point to the README's secrets setup, and once the user has set them
    re-run the job (`gh run rerun <run-id> --job <job-id>`). Then continue at 2.
-5. **It can't run** (the user won't set up secrets now), or it failed to turn on
-   auto-merge: open the PR by hand, with no separate OK. `git fetch origin --tags`,
+5. **It failed to turn on auto-merge**: the PR already exists, so do not open
+   another. Follow that PR as in step 2. The user merges it, or gives a one-off OK
+   to merge it or run the `gh pr merge <n> --auto --squash` the job printed. The
+   skill never does either on its own.
+6. **It can't run** (the user won't set up secrets now): open the PR by hand, with no
+   separate OK. `git fetch origin --tags`,
    `git switch -c release-pin-vX.Y.Z origin/main`, `make skills_lock TAG=vX.Y.Z`,
    commit and push (the `push-every-commit` rule), then open a PR that names the
    release it pins. The user merges it, or gives a one-off OK to merge it or turn on
