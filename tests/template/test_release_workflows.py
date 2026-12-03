@@ -1162,6 +1162,19 @@ def test_re_pin_never_moves_the_pin_backwards(tmp_path: Path) -> None:
     assert "release-pin-v0.5.0" not in _git(origin, "branch", "--list")
 
 
+def test_re_pin_proceeds_when_the_latest_release_is_older(tmp_path: Path) -> None:
+    result, _, gh_log = _run_open_pr(tmp_path, FAKE_LATEST="v0.5.1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "pr create" in gh_log.read_text()
+
+
+def test_re_pin_compares_versions_numerically(tmp_path: Path) -> None:
+    result, _, gh_log = _run_open_pr(tmp_path, tag="v0.9.0", FAKE_LATEST="v0.10.0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::notice::" in result.stdout
+    assert "pr create" not in gh_log.read_text()
+
+
 def test_re_pin_steps_read_the_tag_only_through_env() -> None:
     step = _re_pin_step("open-pr")
     assert step["env"]["TAG"] == "${{ needs.release.outputs.tag }}"

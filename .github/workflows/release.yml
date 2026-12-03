@@ -206,6 +206,7 @@ jobs:
       # Checkout stored the workflow's GITHUB_TOKEN as an extraheader, so a push
       # would go out as that token, whose pushes do not trigger CI. Replace it with
       # the chosen token (same script as the skills-update action's push step).
+      # Twin of the "Push with the token input" step in .github/actions/skills-update/action.yml: keep the two in sync.
       - name: Push with the chosen token
         id: push-auth
         if: steps.template.outputs.has_lock == 'true'
@@ -243,11 +244,26 @@ jobs:
           branch="release-pin-${TAG}"
           lock=.github/template-skills-lock.json
 
+          # Skip only when a strictly higher vX.Y.Z is already published. GitHub's
+          # "Latest" flag can lag just after publishing, so an equal, older or
+          # unreadable answer proceeds. Numeric per component (bash 3.2: no sort -V).
           latest="$(gh release view --json tagName --jq .tagName)"
-          if [ "$latest" != "$TAG" ]; then
-            echo "::notice::${TAG} is not the newest release (${latest}); not moving the pin backwards."
-            summary "Re-pin skipped: ${TAG} is not the newest release (${latest})."
-            exit 0
+          semver='^v([0-9]+)\.([0-9]+)\.([0-9]+)$'
+          if [[ "$latest" =~ $semver ]]; then
+            l=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+            if [[ "$TAG" =~ $semver ]]; then
+              t=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+              newer=false
+              for i in 0 1 2; do
+                if [ "$((10#${l[$i]}))" -gt "$((10#${t[$i]}))" ]; then newer=true; break; fi
+                if [ "$((10#${l[$i]}))" -lt "$((10#${t[$i]}))" ]; then break; fi
+              done
+              if [ "$newer" = true ]; then
+                echo "::notice::${TAG} is not the newest release (${latest} is higher); not moving the pin backwards."
+                summary "Re-pin skipped: ${TAG} is older than the newest release (${latest})."
+                exit 0
+              fi
+            fi
           fi
 
           git config user.name "github-actions[bot]"

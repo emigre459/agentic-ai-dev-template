@@ -84,6 +84,7 @@ runs:
     # actions/checkout persists GITHUB_TOKEN as an http extraheader; left alone, every
     # push would go out as GITHUB_TOKEN whatever `token` is. Replace it with `token`,
     # only now, after the npx steps, so they never find it in .git/config either.
+    # Twin of the `push-auth` step in .github/workflows/release.yml: keep the two in sync.
     - name: Push with the token input
       shell: bash
       env:
