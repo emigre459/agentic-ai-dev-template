@@ -46,8 +46,8 @@ opens a PR and turns on auto-merge. The skill only follows it; it never merges.
    (`gh pr view <n> --json state,mergedAt`). Auto-merge lands it. If a check fails,
    report it and fix it like any PR (`pr-check-scope`, then `resolve-pr-concerns`
    where it's installed).
-3. **No PR was needed**: the job says it was already pinned, or that a newer
-   release exists ("not moving the pin backwards"). Report it, done. An empty
+3. **No PR was needed**: the job says it was already pinned, or that a
+   newer release exists ("not moving the pin backwards"). Report it, done. An empty
    `gh pr list` result means one of these; check the job's summary to be sure.
 4. **It failed for missing secrets** (the error names `setup_skills_update_app.py`):
    say so, point to the README's secrets setup, and once the user has set them
