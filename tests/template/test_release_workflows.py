@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess  # nosec B404 -- fixed argv, in-repo git, no shell
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -949,3 +950,226 @@ def test_re_pin_without_any_secret_fails_and_says_how_to_recover(
     assert "already published" in result.stdout
     assert "re-run" in result.stdout
     assert not (tmp_path / "out").exists()
+
+
+# --- the re-pin job: open the PR, auto-merge, close superseded PRs ----------------
+
+_FAKE_MAKE = r"""#!/bin/bash
+# Stands in for `make skills_lock TAG=vX`: records the tag in the lock, or not.
+tag="${2#TAG=}"
+if [ "${FAKE_MAKE_CHANGES:-1}" = 1 ]; then
+  sed "s/\"ref\": \"[^\"]*\"/\"ref\": \"$tag\"/" .github/template-skills-lock.json > lock.tmp
+  mv lock.tmp .github/template-skills-lock.json
+fi
+"""
+
+_FAKE_RE_PIN_GH = """#!/bin/bash
+# Logs every call; answers the re-pin step's gh calls, running its own --jq on
+# canned JSON as gh does.
+printf '%s\\n' "$*" >> "$GH_LOG"
+jqexpr() { while [ $# -gt 0 ]; do [ "$1" = --jq ] && { printf '%s' "$2"; return; }; shift; done; }
+case "$1 $2" in
+  "release view") printf '%s\\n' "$FAKE_LATEST" ;;
+  "pr list")
+    case "$*" in
+      *--head*)
+        if [ -n "${FAKE_OPEN_PR:-}" ]; then
+          json="[{\\"number\\":$FAKE_OPEN_PR,\\"isCrossRepository\\":false}]"
+        else
+          json="[]"
+        fi ;;
+      *) json="${FAKE_OTHER_PINS:-[]}" ;;
+    esac
+    printf '%s' "$json" | jq -r "$(jqexpr "$@")" ;;
+  "pr create") echo https://github.com/o/r/pull/42 ;;
+  "pr merge") exit "${FAKE_MERGE_RC:-0}" ;;
+  "pr close") ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+"""
+
+_NO_OTHER_PINS = "[]"
+
+
+def _git(cwd: Path, *args: str) -> str:
+    git = shutil.which("git")
+    assert git is not None
+    return subprocess.run(  # nosec B603 -- fixed argv, local temp repos
+        [git, *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(cwd),
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+        },
+    ).stdout
+
+
+_LOCK = '{"skills": {"a": {"ref": "v0.5.0"}}}\n'
+
+
+def _run_open_pr(
+    tmp_path: Path,
+    tag: str = "v0.6.0",
+    before: Callable[[Path], None] | None = None,
+    **fake: str,
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    """Run the open-pr step in a clone of a bare origin; return (result, origin, gh log)."""
+    jq = shutil.which("jq")
+    if jq is None:
+        pytest.skip("the fake gh runs the step's own jq expressions")
+    home = tmp_path / "home"
+    home.mkdir()
+    origin = tmp_path / "origin.git"
+    origin.mkdir()
+    _git(origin, "init", "-q", "--bare", "-b", "main")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(origin), str(clone))
+    _git(clone, "switch", "-q", "-C", "main")
+    (clone / ".github").mkdir()
+    (clone / ".github" / "template-skills-lock.json").write_text(_LOCK)
+    _git(clone, "add", ".")
+    _git(clone, "commit", "-q", "-m", "init")
+    _git(clone, "push", "-q", "origin", "main")
+    if before is not None:
+        before(origin)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name, text in (("make", _FAKE_MAKE), ("gh", _FAKE_RE_PIN_GH)):
+        (bindir / name).write_text(text)
+        (bindir / name).chmod(0o755)
+    gh_log = tmp_path / "gh.log"
+    gh_log.touch()
+    env = {
+        "PATH": f"{bindir}:{Path(jq).parent}:/usr/bin:/bin",
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "GH_LOG": str(gh_log),
+        "TAG": tag,
+        "GH_TOKEN": "x",
+        "BASE": "main",
+        "FAKE_LATEST": tag,
+        **fake,
+    }
+    result = subprocess.run(  # nosec B603 B607 -- the workflow's own step script
+        ["bash", "-euo", "pipefail", "-c", _re_pin_step("open-pr")["run"]],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=clone,
+        env=env,
+    )
+    return result, origin, gh_log
+
+
+def _lock_on(origin: Path, branch: str) -> str:
+    return _git(origin, "show", f"{branch}:.github/template-skills-lock.json")
+
+
+def test_re_pin_opens_the_pr_and_turns_on_auto_merge(tmp_path: Path) -> None:
+    result, origin, gh_log = _run_open_pr(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"ref": "v0.6.0"' in _lock_on(origin, "release-pin-v0.6.0")
+    log = gh_log.read_text()
+    assert "pr create" in log
+    assert "--base main" in log
+    assert "--head release-pin-v0.6.0" in log
+    assert "Pin the template's skills to v0.6.0" in log
+    assert log.index("pr create") < log.index("pr merge 42 --auto --squash")
+    author = _git(origin, "log", "-1", "--format=%an", "release-pin-v0.6.0")
+    assert author.strip() == "github-actions[bot]"
+    assert "pull/42" in (tmp_path / "summary").read_text()
+
+
+def test_re_pin_is_a_no_op_when_already_pinned(tmp_path: Path) -> None:
+    result, _, gh_log = _run_open_pr(tmp_path, FAKE_MAKE_CHANGES="0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "already pinned to v0.6.0" in result.stdout
+    assert "pr create" not in gh_log.read_text()
+
+
+def test_re_pin_converges_on_an_existing_pr(tmp_path: Path) -> None:
+    result, _, gh_log = _run_open_pr(tmp_path, FAKE_OPEN_PR="7")
+    assert result.returncode == 0, result.stdout + result.stderr
+    log = gh_log.read_text()
+    assert "pr create" not in log
+    assert "pr merge 7 --auto --squash" in log
+
+
+def _plant_unrelated_branch(origin: Path, tmp_path: Path) -> None:
+    stray = tmp_path / "stray"
+    _git(tmp_path, "clone", "-q", str(origin), str(stray))
+    _git(stray, "switch", "-q", "--orphan", "x")
+    (stray / "junk.txt").write_text("junk")
+    _git(stray, "add", ".")
+    _git(stray, "commit", "-q", "-m", "unrelated")
+    _git(stray, "push", "-q", "origin", "x:release-pin-v0.6.0")
+
+
+def test_re_pin_overwrites_a_leftover_branch(tmp_path: Path) -> None:
+    result, origin, gh_log = _run_open_pr(
+        tmp_path, before=lambda o: _plant_unrelated_branch(o, tmp_path)
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "pr create" in gh_log.read_text()
+    assert '"ref": "v0.6.0"' in _lock_on(origin, "release-pin-v0.6.0")
+    assert "junk.txt" not in _git(origin, "ls-tree", "-r", "release-pin-v0.6.0")
+
+
+def test_re_pin_fails_loudly_when_auto_merge_cannot_be_turned_on(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _run_open_pr(tmp_path, FAKE_MERGE_RC="1")
+    assert result.returncode == 1
+    assert "::error::" in result.stdout
+    assert "gh pr merge 42 --auto --squash" in result.stdout
+
+
+def test_re_pin_closes_superseded_re_pin_prs(tmp_path: Path) -> None:
+    others = (
+        '[{"number":5,"headRefName":"release-pin-v0.5.1","isCrossRepository":false},'
+        '{"number":9,"headRefName":"release-pin-v0.5.1","isCrossRepository":true},'
+        '{"number":11,"headRefName":"skills-update","isCrossRepository":false},'
+        '{"number":42,"headRefName":"release-pin-v0.6.0","isCrossRepository":false}]'
+    )
+    result, _, gh_log = _run_open_pr(tmp_path, FAKE_OTHER_PINS=others)
+    assert result.returncode == 0, result.stdout + result.stderr
+    closes = [line for line in gh_log.read_text().splitlines() if "pr close" in line]
+    assert len(closes) == 1
+    assert closes[0].startswith("pr close 5 ")
+    assert "--delete-branch" in closes[0]
+    assert "#42" in closes[0]
+    assert "v0.6.0" in closes[0]
+
+
+def test_re_pin_never_moves_the_pin_backwards(tmp_path: Path) -> None:
+    result, origin, gh_log = _run_open_pr(tmp_path, tag="v0.5.0", FAKE_LATEST="v0.6.0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::notice::" in result.stdout
+    assert "v0.5.0" in result.stdout
+    assert "v0.6.0" in result.stdout
+    assert "pr create" not in gh_log.read_text()
+    assert "release-pin-v0.5.0" not in _git(origin, "branch", "--list")
+
+
+def test_re_pin_steps_read_the_tag_only_through_env() -> None:
+    step = _re_pin_step("open-pr")
+    assert step["env"]["TAG"] == "${{ needs.release.outputs.tag }}"
+    assert step["env"]["GH_TOKEN"] == "${{ steps.token.outputs.value }}"
+    assert step["env"]["BASE"] == "main"
+    assert _re_pin_step("push-auth")["env"]["PUSH_TOKEN"] == (
+        "${{ steps.token.outputs.value }}"
+    )
+    setup = _re_pin_step("setup-node")
+    assert setup["uses"] == "actions/setup-node@v7"
+    assert setup["with"] == {"node-version": "22"}

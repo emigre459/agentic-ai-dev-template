@@ -203,3 +203,98 @@ jobs:
           fi
           echo "::add-mask::$value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
+      # Checkout stored the workflow's GITHUB_TOKEN as an extraheader, so a push
+      # would go out as that token, whose pushes do not trigger CI. Replace it with
+      # the chosen token (same script as the skills-update action's push step).
+      - name: Push with the chosen token
+        id: push-auth
+        if: steps.template.outputs.has_lock == 'true'
+        env:
+          PUSH_TOKEN: ${{ steps.token.outputs.value }}
+        run: |
+          server="${GITHUB_SERVER_URL:-https://github.com}"
+          key="http.${server}/.extraheader"
+          encoded="$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$PUSH_TOKEN"
+          echo "::add-mask::$encoded"
+          git config --local --unset-all "$key" || true
+          # An empty value resets any header the checkout stored in an included config.
+          git config --local --add "$key" ""
+          git config --local --add "$key" "AUTHORIZATION: basic $encoded"
+      # `make skills_lock` runs the skills CLI through npx.
+      - uses: actions/setup-node@v7
+        id: setup-node
+        if: steps.template.outputs.has_lock == 'true'
+        with:
+          node-version: "22"
+      # Re-pin the lock to the release just published, open the PR and turn on
+      # auto-merge, then close the older re-pin PRs this one supersedes. Never moves
+      # the pin backwards: a run for a release that is no longer the newest does
+      # nothing. The tag reaches the script only through env.
+      - name: Open the re-pin PR
+        id: open-pr
+        if: steps.template.outputs.has_lock == 'true'
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+          GH_TOKEN: ${{ steps.token.outputs.value }}
+          BASE: main
+        run: |
+          summary() { printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+          branch="release-pin-${TAG}"
+          lock=.github/template-skills-lock.json
+
+          latest="$(gh release view --json tagName --jq .tagName)"
+          if [ "$latest" != "$TAG" ]; then
+            echo "::notice::${TAG} is not the newest release (${latest}); not moving the pin backwards."
+            summary "Re-pin skipped: ${TAG} is not the newest release (${latest})."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$branch" "origin/${BASE}"
+          make skills_lock TAG="$TAG"
+
+          if git diff --quiet -- "$lock"; then
+            echo "The template's skills are already pinned to ${TAG}; nothing to do."
+            summary "Already pinned to ${TAG}: no re-pin PR needed."
+            exit 0
+          fi
+
+          # --head matches the branch name only, so keep PRs from this repository.
+          existing="$(gh pr list --head "$branch" --base "$BASE" --state open \
+            --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // ""')"
+          if [ -n "$existing" ]; then
+            if ! gh pr merge "$existing" --auto --squash; then
+              echo "::error::Could not turn on auto-merge for PR #${existing}. Run: gh pr merge ${existing} --auto --squash"
+              exit 1
+            fi
+            echo "PR #${existing} already open for ${TAG}; auto-merge is on."
+            summary "Re-pin PR #${existing} for ${TAG} was already open; auto-merge is on."
+            exit 0
+          fi
+
+          git add -- "$lock"
+          git commit -q -m "Pin the template's skills to ${TAG}"
+          git push --force origin "HEAD:refs/heads/${branch}"
+
+          url="$(gh pr create --head "$branch" --base "$BASE" \
+            --title "Pin the template's skills to ${TAG}" \
+            --body "Re-pins the template's own skills lock to release ${TAG}. This PR merges itself once its required checks pass.")"
+          number="${url##*/}"
+
+          if ! gh pr merge "$number" --auto --squash; then
+            echo "::error::Could not turn on auto-merge for PR #${number}. Turn on Settings -> General -> \"Allow auto-merge\", then run: gh pr merge ${number} --auto --squash"
+            exit 1
+          fi
+
+          # Older re-pin PRs from this repository are superseded by this one.
+          others="$(gh pr list --state open --json number,headRefName,isCrossRepository --limit 100 \
+            --jq ".[] | select((.isCrossRepository | not) and (.headRefName | startswith(\"release-pin-\")) and .headRefName != \"${branch}\") | .number")"
+          for old in $others; do
+            gh pr close "$old" --delete-branch --comment "Superseded by #${number} (${TAG})." \
+              || echo "::warning::Could not close superseded re-pin PR #${old}."
+          done
+
+          summary "Re-pin PR for ${TAG}: ${url} (auto-merge on)."
