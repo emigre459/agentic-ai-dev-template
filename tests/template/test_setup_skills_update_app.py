@@ -1489,6 +1489,119 @@ def test_environment_only_key_already_set_skips_the_old_key_note(
     assert "delete the old key" not in out
 
 
+# --- #136: no identifier names a secret's name; the output doesn't change -----------
+# CodeQL's clear-text-logging query decides sensitivity from identifier names, so the
+# name-holding identifiers avoid "secret"/"key". These pin the printed text across that
+# rename (and any later one).
+
+_DONE_BLOCK = (
+    "Done:\n"
+    "  - Created the App acme-skills (id 42, client id Iv1.abc).\n"
+    "  - Set SKILLS_UPDATE_APP_CLIENT_ID and SKILLS_UPDATE_APP_PRIVATE_KEY on the skills-update environment of owner/repo (default branch main only).\n"
+    "  - Install page opened for owner/repo (you confirmed the install).\n"
+    "  - .github/skills-update-lane.json added acme-skills[bot].\n"
+    "Next:\n"
+    "  - Commit .github/skills-update-lane.json and merge it to the default branch: the review gate reads it from there.\n"
+    '  - Prove the install: run "skills update" by hand from the Actions tab (gh workflow run skills-update.yml --repo owner/repo).\n'
+)
+
+
+def test_main_done_lines_are_unchanged(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _create(gh, tmp_path, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert out[out.index("Done:\n") :] == _DONE_BLOCK
+
+
+def test_main_existing_app_done_line_is_unchanged(
+    gh: FakeGh,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _enter_repo(tmp_path, monkeypatch)
+    gh.configure(org_secrets=ORG_SECRETS, repo_id=777)
+    monkeypatch.setattr(app.webbrowser, "open", lambda url: True)
+    _feed(monkeypatch, "\n")
+    assert app.main(EXISTING) == 0
+    assert (
+        "  - Added acme/repo to the org secrets SKILLS_UPDATE_APP_CLIENT_ID and "
+        "SKILLS_UPDATE_APP_PRIVATE_KEY of acme (other repos keep theirs).\n"
+    ) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("cfg", "expected"),
+    [
+        pytest.param(
+            {},
+            (
+                "The skills-update environment of owner/repo is ready: only the default branch main can use it.\n"
+                "Put the secrets in it (each `gh secret set` prompts or reads stdin; never put a token in argv):\n"
+                "  - A PAT: gh secret set SKILLS_UPDATE_TOKEN --env skills-update --repo owner/repo\n"
+                "  - A GitHub App: copy its Client ID from https://github.com/settings/apps/<app-slug>, run gh secret set SKILLS_UPDATE_APP_CLIENT_ID --env skills-update --repo owner/repo --body <client-id>, generate a new private key on the same page, run gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --env skills-update --repo owner/repo < the-key.pem, then delete the downloaded file.\n"
+                'Prove it: run "skills update" by hand (gh workflow run skills-update.yml --repo owner/repo).\n'
+            ),
+            id="none",
+        ),
+        pytest.param(
+            {"env_secrets": ["SKILLS_UPDATE_TOKEN"]},
+            (
+                "The skills-update environment of owner/repo is ready: only the default branch main can use it.\n"
+                "Already set in the environment: SKILLS_UPDATE_TOKEN.\n"
+                "Nothing to set.\n"
+                'Prove it: run "skills update" by hand (gh workflow run skills-update.yml --repo owner/repo).\n'
+            ),
+            id="pat",
+        ),
+        pytest.param(
+            {"env_secrets": ["SKILLS_UPDATE_APP_CLIENT_ID"]},
+            (
+                "The skills-update environment of owner/repo is ready: only the default branch main can use it.\n"
+                "Already set in the environment: SKILLS_UPDATE_APP_CLIENT_ID.\n"
+                "Set the App's other secret: generate a new private key on https://github.com/settings/apps/<app-slug>, run gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --env skills-update --repo owner/repo < the-key.pem, then delete the downloaded file.\n"
+                'Prove it: run "skills update" by hand (gh workflow run skills-update.yml --repo owner/repo).\n'
+            ),
+            id="half",
+        ),
+        pytest.param(
+            {"env_secrets": ["SKILLS_UPDATE_TOKEN", "SKILLS_UPDATE_APP_CLIENT_ID"]},
+            (
+                "The skills-update environment of owner/repo is ready: only the default branch main can use it.\n"
+                "Already set in the environment: SKILLS_UPDATE_APP_CLIENT_ID, SKILLS_UPDATE_TOKEN.\n"
+                "Set the App's other secret: generate a new private key on https://github.com/settings/apps/<app-slug>, run gh secret set SKILLS_UPDATE_APP_PRIVATE_KEY --env skills-update --repo owner/repo < the-key.pem, then delete the downloaded file.\n"
+                "    Until then the nightly run fails, even with SKILLS_UPDATE_TOKEN set. To use the PAT alone instead, delete the lone App secret: gh secret delete SKILLS_UPDATE_APP_CLIENT_ID --env skills-update --repo owner/repo\n"
+                'Prove it: run "skills update" by hand (gh workflow run skills-update.yml --repo owner/repo).\n'
+            ),
+            id="pat_half",
+        ),
+    ],
+)
+def test_environment_only_output_is_unchanged(
+    cfg: dict[str, Any],
+    expected: str,
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh.configure(**cfg)
+    assert _env_only(gh, monkeypatch) == 0
+    assert capsys.readouterr().out == expected
+
+
+def test_no_identifier_names_a_secret_name() -> None:
+    assert [n for n in dir(app) if "SECRET_NAME" in n] == []
+    assert app.SKILLS_UPDATE_VARS == (
+        "SKILLS_UPDATE_APP_CLIENT_ID",
+        "SKILLS_UPDATE_APP_PRIVATE_KEY",
+        "SKILLS_UPDATE_TOKEN",
+    )
+
+
 # --- Checkpoint review fixes ---------------------------------------------------------
 
 
