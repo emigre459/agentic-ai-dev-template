@@ -741,17 +741,36 @@ def test_the_shipped_release_skill_has_no_re_pin_step() -> None:
     assert "scripts/init_template.py" not in text.split("## Overview", 1)[1]
 
 
-def test_the_template_release_config_offers_the_re_pin_pr() -> None:
+def test_release_skill_judges_the_release_by_its_publish_job() -> None:
+    step5 = _skill_text("release").split("## Step 5")[1].split("## Step 6")[0]
+    assert 'select(.name == "publish release")' in step5
+    assert "go on to Step 6" in step5
+    assert "report the failure and stop" in step5  # publish job failed: unchanged
+
+
+def test_the_template_release_config_follows_the_re_pin_pr() -> None:
     config = _RELEASE_CONFIG.read_text()
-    section = config.split("## After Step 6: re-pin the skills", 1)[1]
-    # Offered, never automatic; opened on the user's OK and merged by the user.
-    assert "AskUserQuestion" in section
-    assert "git switch -c release-pin-vX.Y.Z origin/main" in section
-    assert "make skills_lock TAG=vX.Y.Z" in section
-    assert ".github/template-skills-lock.json" in section
-    assert "pr-check-scope" in section and "resolve-pr-concerns" in section
-    assert "The user merges it." in section
-    assert "Merging the re-pin PR, or opening it without the user's OK." in config
+    section = config.split("## After Step 6: follow the re-pin PR", 1)[1]
+    for needle in [
+        "re-pin skills",
+        "gh run view",
+        "gh pr list --head release-pin-vX.Y.Z",
+        "gh pr checks",
+        "gh pr view",
+        "auto-merge",
+        "already pinned",
+        "setup_skills_update_app.py",
+        "gh run rerun",
+        "make skills_lock TAG=vX.Y.Z",
+        "resolve-pr-concerns",
+    ]:
+        assert needle in section, needle
+    assert "AskUserQuestion" not in section  # no separate OK to open the fallback PR
+    assert "one-off OK" in section  # the fallback PR: the user merges it
+    assert (
+        "Merging the re-pin PR or turning on its auto-merge without the user's "
+        "one-off OK." in config
+    )
 
 
 def test_the_template_release_config_shows_the_changed_skills() -> None:

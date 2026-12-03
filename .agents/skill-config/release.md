@@ -27,7 +27,7 @@ repos made from the template should start from); otherwise stop.
 
 In Step 4, show the changed skills with the version and the paragraph.
 
-## After Step 6: re-pin the skills
+## After Step 6: follow the re-pin PR
 
 The template's own lock, `.github/template-skills-lock.json`, records each skill's
 hash, and a release adds the tag, so repos that install the skills at `vX.Y.Z` can
@@ -35,20 +35,31 @@ verify them. (It is not at the root: the skills CLI would then hide every skill 
 lists from `npx skills add`. `make init` turns it into the new repo's
 `skills-lock.json`.)
 
-Offer it to the user with `AskUserQuestion`; do it only on their OK, never
-automatically. Then:
+The release workflow's `re-pin skills` job pins the lock to the new tag by itself. It
+opens a PR and turns on auto-merge. The skill only follows it; it never merges.
 
-1. `git fetch origin --tags`, then branch off the latest `main`:
-   `git switch -c release-pin-vX.Y.Z origin/main`.
-2. `make skills_lock TAG=vX.Y.Z`, which records the tag and its hash for every skill
-   in `.github/template-skills-lock.json`.
-3. Commit and push (the `push-every-commit` rule), then open a PR that names the
-   release it pins. It follows this repo's normal PR rules: the pre-PR check
-   `pr-check-scope` requires and green CI first, then `resolve-pr-concerns`.
-   The user merges it.
+1. From the release run of Step 5, read that job's result:
+   `gh run view <run-id> --json jobs`.
+2. **It opened the PR.** Find it with
+   `gh pr list --head release-pin-vX.Y.Z --state all`, report the link, wait for its
+   checks (`gh pr checks <n> --watch`), then confirm it merged
+   (`gh pr view <n> --json state,mergedAt`). Auto-merge lands it. If a check fails,
+   report it and fix it like any PR (`pr-check-scope`, then `resolve-pr-concerns`
+   where it's installed).
+3. **It was already pinned** (the job says so): report it, done.
+4. **It failed for missing secrets** (the error names `setup_skills_update_app.py`):
+   say so, point to the README's secrets setup, and once the user has set them
+   re-run the job (`gh run rerun <run-id> --job <job-id>`). Then continue at 2.
+5. **It can't run** (the user won't set up secrets now), or it failed to turn on
+   auto-merge: open the PR by hand, with no separate OK. `git fetch origin --tags`,
+   `git switch -c release-pin-vX.Y.Z origin/main`, `make skills_lock TAG=vX.Y.Z`,
+   commit and push (the `push-every-commit` rule), then open a PR that names the
+   release it pins. The user merges it, or gives a one-off OK to merge it or turn on
+   its auto-merge. The skill never does either on its own.
 
 ## Red flags (on top of the skill's)
 
 - Publishing a release that changes no skill without the user choosing to, or
   without showing them the changed skills first.
-- Merging the re-pin PR, or opening it without the user's OK.
+- Merging the re-pin PR or turning on its auto-merge without the user's one-off OK.
+- Stopping at a failed `re-pin skills` job instead of following the recovery above.
