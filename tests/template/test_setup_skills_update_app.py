@@ -1034,20 +1034,20 @@ def test_workflow_uses_environment_false_when_the_file_is_missing(gh: FakeGh) ->
     assert app.workflow_uses_environment("owner/repo", "main") is False
 
 
-def test_leftover_secrets_splits_repo_and_org(gh: FakeGh) -> None:
+def test_leftover_copies_splits_repo_and_org(gh: FakeGh) -> None:
     gh.configure(
         repo_secrets=["SKILLS_UPDATE_TOKEN", "OTHER"],
         org_visible_secrets=["SKILLS_UPDATE_APP_PRIVATE_KEY", "NPM_TOKEN"],
     )
-    assert app.leftover_secrets("acme/repo", org_owned=True) == (
+    assert app.leftover_copies("acme/repo", org_owned=True) == (
         ["SKILLS_UPDATE_TOKEN"],
         ["SKILLS_UPDATE_APP_PRIVATE_KEY"],
     )
 
 
-def test_leftover_secrets_skips_org_lookup_for_a_personal_repo(gh: FakeGh) -> None:
+def test_leftover_copies_skips_org_lookup_for_a_personal_repo(gh: FakeGh) -> None:
     gh.configure(repo_secrets=["SKILLS_UPDATE_APP_CLIENT_ID"])
-    assert app.leftover_secrets("owner/repo", org_owned=False) == (
+    assert app.leftover_copies("owner/repo", org_owned=False) == (
         ["SKILLS_UPDATE_APP_CLIENT_ID"],
         [],
     )
@@ -1384,9 +1384,9 @@ _KEY_STEP = (
 _CLIENT_STEP = "--body <client-id>"
 
 
-def test_environment_secrets_lists_known_names_in_order(gh: FakeGh) -> None:
+def test_names_in_environment_lists_known_names_in_order(gh: FakeGh) -> None:
     gh.configure(env_secrets=[PAT, "OTHER", CLIENT_ID])
-    assert app.environment_secrets("owner/repo") == [CLIENT_ID, PAT]
+    assert app.names_in_environment("owner/repo") == [CLIENT_ID, PAT]
 
 
 @pytest.mark.parametrize(

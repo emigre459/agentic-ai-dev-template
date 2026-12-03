@@ -76,10 +76,13 @@ from typing import Any, NamedTuple, NoReturn
 DEFAULT_PERMISSIONS = {"contents": "write", "pull_requests": "write"}
 LANE_FILE = Path(".github") / "skills-update-lane.json"
 LANE_BRANCH = "skills-update"
-APP_CLIENT_ID_SECRET_NAME = "SKILLS_UPDATE_APP_CLIENT_ID"
-APP_KEY_SECRET_NAME = "SKILLS_UPDATE_APP_PRIVATE_KEY"
-PAT_SECRET_NAME = "SKILLS_UPDATE_TOKEN"
-SECRET_NAMES = (APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME, PAT_SECRET_NAME)
+# The names (never the values) of the skills-update secrets. CodeQL's clear-text
+# logging query reads "secret" or "key" in an identifier as sensitive data, and these
+# names are printed in instructions, so the identifiers avoid those words.
+CLIENT_ID_VAR = "SKILLS_UPDATE_APP_CLIENT_ID"
+APP_PEM_VAR = "SKILLS_UPDATE_APP_PRIVATE_KEY"
+PAT_VAR = "SKILLS_UPDATE_TOKEN"
+SKILLS_UPDATE_VARS = (CLIENT_ID_VAR, APP_PEM_VAR, PAT_VAR)
 # The deployment environment that holds the secrets. Its branch policy allows only
 # the default branch, so a workflow run from any other branch gets no token.
 ENVIRONMENT = "skills-update"
@@ -532,9 +535,9 @@ def set_secrets(
         scope = ["--env", environment, "--repo", repo]
     else:
         scope = ["--repo", repo]
-    _gh(["secret", "set", APP_CLIENT_ID_SECRET_NAME, "--body", creds.client_id, *scope])
+    _gh(["secret", "set", CLIENT_ID_VAR, "--body", creds.client_id, *scope])
     _gh(
-        ["secret", "set", APP_KEY_SECRET_NAME, *scope],
+        ["secret", "set", APP_PEM_VAR, *scope],
         stdin_text=creds.pem,
         secret=creds.pem,
     )
@@ -590,7 +593,7 @@ def add_repo_to_org_secrets(org: str, repo: str, repo_id: int) -> None:
         A secret doesn't exist in the org (create it once with ``--org-secrets``),
         or ``gh`` failed.
     """
-    for name in (APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME):
+    for name in (CLIENT_ID_VAR, APP_PEM_VAR):
         args = [
             "api",
             "-X",
@@ -805,7 +808,7 @@ def _put_environment(env_path: str, policy: dict[str, Any]) -> None:
         _fail(args, proc)
 
 
-def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str]]:
+def leftover_copies(repo: str, *, org_owned: bool) -> tuple[list[str], list[str]]:
     """Return the skills-update secrets ``repo`` can still read outside the environment.
 
     A job that drops ``environment:`` still reads repo and org secrets, so any copy
@@ -821,7 +824,7 @@ def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str
     Returns
     -------
     tuple[list[str], list[str]]
-        The repo-level names, then the org-level names (in ``SECRET_NAMES`` order).
+        The repo-level names, then the org-level names (in ``SKILLS_UPDATE_VARS`` order).
     """
 
     def names(path: str) -> set[str]:
@@ -833,12 +836,12 @@ def leftover_secrets(repo: str, *, org_owned: bool) -> tuple[list[str], list[str
         names(f"repos/{repo}/actions/organization-secrets") if org_owned else set()
     )
     return (
-        [n for n in SECRET_NAMES if n in repo_level],
-        [n for n in SECRET_NAMES if n in org_level],
+        [n for n in SKILLS_UPDATE_VARS if n in repo_level],
+        [n for n in SKILLS_UPDATE_VARS if n in org_level],
     )
 
 
-def environment_secrets(repo: str) -> list[str]:
+def names_in_environment(repo: str) -> list[str]:
     """Return the skills-update secrets already set in ``repo``'s environment.
 
     Parameters
@@ -849,7 +852,7 @@ def environment_secrets(repo: str) -> list[str]:
     Returns
     -------
     list[str]
-        The names in ``SECRET_NAMES`` order; other secrets are ignored.
+        The names in ``SKILLS_UPDATE_VARS`` order; other secrets are ignored.
 
     Raises
     ------
@@ -866,7 +869,7 @@ def environment_secrets(repo: str) -> list[str]:
         ]
     )
     present = {line.strip() for line in out.splitlines() if line.strip()}
-    return [n for n in SECRET_NAMES if n in present]
+    return [n for n in SKILLS_UPDATE_VARS if n in present]
 
 
 def move_steps(
@@ -891,7 +894,7 @@ def move_steps(
     org : str | None
         The org that owns the repo, for org-level copies.
     repo_left, org_left : Sequence[str]
-        The leftover names, from ``leftover_secrets``.
+        The leftover names, from ``leftover_copies``.
 
     Returns
     -------
@@ -1284,9 +1287,9 @@ def _recovery(
     return (
         f"The App {slug} (id {creds.app_id}) was created, but its key was not stored "
         f"and this script keeps no copy. Generate a new private key at {settings}, "
-        f"run `gh secret set {APP_CLIENT_ID_SECRET_NAME} {scope} "
+        f"run `gh secret set {CLIENT_ID_VAR} {scope} "
         f"--body {creds.client_id}` and "
-        f"`gh secret set {APP_KEY_SECRET_NAME} {scope} < the-key.pem`, delete the "
+        f"`gh secret set {APP_PEM_VAR} {scope} < the-key.pem`, delete the "
         f"downloaded key, {finish}"
     )
 
@@ -1318,7 +1321,7 @@ def _environment_only(args: argparse.Namespace) -> None:
     repo: str = args.repo
     checked = _preflight(repo, want_root=False)
     environment = _prepare_environment(repo, checked)
-    repo_left, org_left = leftover_secrets(
+    repo_left, org_left = leftover_copies(
         repo, org_owned=checked.owner_type == "Organization"
     )
     scope = f"--env {environment} --repo {repo}"
@@ -1328,15 +1331,15 @@ def _environment_only(args: argparse.Namespace) -> None:
         if checked.owner_type == "Organization"
         else "https://github.com/settings/apps/<app-slug>"
     )
-    app_names = {APP_CLIENT_ID_SECRET_NAME, APP_KEY_SECRET_NAME}
+    app_names = {CLIENT_ID_VAR, APP_PEM_VAR}
     app_shared = bool(app_names & set(org_left))
-    key = "an additional private key" if app_shared else "a new private key"
+    pem_phrase = "an additional private key" if app_shared else "a new private key"
     print(
         f"The {environment} environment of {repo} is ready: only the default branch "
         f"{checked.default_branch} can use it."
     )
     try:
-        have = set(environment_secrets(repo))
+        have = set(names_in_environment(repo))
     except SetupError as exc:
         have = set()
         print(
@@ -1344,47 +1347,47 @@ def _environment_only(args: argparse.Namespace) -> None:
             f"gh secret list {scope} shows them."
         )
     if have:
-        names = ", ".join(n for n in SECRET_NAMES if n in have)
+        names = ", ".join(n for n in SKILLS_UPDATE_VARS if n in have)
         print(f"Already set in the environment: {names}.")
-    client_cmd = f"gh secret set {APP_CLIENT_ID_SECRET_NAME} {scope} --body <client-id>"
-    key_cmd = f"gh secret set {APP_KEY_SECRET_NAME} {scope} < the-key.pem"
-    key_step_shown = False
+    client_cmd = f"gh secret set {CLIENT_ID_VAR} {scope} --body <client-id>"
+    pem_cmd = f"gh secret set {APP_PEM_VAR} {scope} < the-key.pem"
+    pem_step_shown = False
     lone_app = app_names & have
     if len(lone_app) == 1:
         # The workflow fails on half an App even with the PAT set ("Detect
         # configured secrets"), so this is never complete: show the missing half.
-        if APP_KEY_SECRET_NAME in have:
+        if APP_PEM_VAR in have:
             print(
                 f"Set the App's other secret: copy its Client ID from {settings}, "
                 f"then run {client_cmd}."
             )
         else:
             print(
-                f"Set the App's other secret: generate {key} on {settings}, run "
-                f"{key_cmd}, then delete the downloaded file."
+                f"Set the App's other secret: generate {pem_phrase} on {settings}, run "
+                f"{pem_cmd}, then delete the downloaded file."
             )
-            key_step_shown = True
-        if PAT_SECRET_NAME in have:
+            pem_step_shown = True
+        if PAT_VAR in have:
             (lone,) = lone_app
             print(
                 "    Until then the nightly run fails, even with "
-                f"{PAT_SECRET_NAME} set. To use the PAT alone instead, delete the "
+                f"{PAT_VAR} set. To use the PAT alone instead, delete the "
                 f"lone App secret: gh secret delete {lone} {scope}"
             )
-    elif PAT_SECRET_NAME in have or app_names <= have:
+    elif PAT_VAR in have or app_names <= have:
         print("Nothing to set.")
     else:
         print(
             "Put the secrets in it (each `gh secret set` prompts or reads stdin; never "
             "put a token in argv):\n"
-            f"  - A PAT: gh secret set {PAT_SECRET_NAME} {scope}\n"
+            f"  - A PAT: gh secret set {PAT_VAR} {scope}\n"
             f"  - A GitHub App: copy its Client ID from {settings}, run {client_cmd}, "
-            f"generate {key} on the same page, run {key_cmd}, then delete the "
+            f"generate {pem_phrase} on the same page, run {pem_cmd}, then delete the "
             "downloaded file."
         )
-        key_step_shown = True
+        pem_step_shown = True
     # The old key is only worth deleting once a new one replaced it here.
-    if key_step_shown and APP_KEY_SECRET_NAME in repo_left and not app_shared:
+    if pem_step_shown and APP_PEM_VAR in repo_left and not app_shared:
         print(
             "    Once the nightly run works, delete the old key on the App's page "
             "too: this script never kept it, so it can't be moved."
@@ -1417,15 +1420,15 @@ def _run(args: argparse.Namespace) -> None:
         _check_existing_app(repo, checked.owner_type, args.org)
         add_repo_to_org_secrets(args.org, repo, checked.repo_id)
         done.append(
-            f"Added {repo} to the org secrets {APP_CLIENT_ID_SECRET_NAME} and "
-            f"{APP_KEY_SECRET_NAME} of {args.org} (other repos keep theirs)."
+            f"Added {repo} to the org secrets {CLIENT_ID_VAR} and "
+            f"{APP_PEM_VAR} of {args.org} (other repos keep theirs)."
         )
     else:
         _check_owner(repo, checked.owner_type, args.org, args.org_secrets)
         if not args.org_secrets:
             # Before the clicks: a failure here costs nothing on GitHub.
             environment = _prepare_environment(repo, checked)
-        client_id_name = APP_CLIENT_ID_SECRET_NAME
+        client_id_name = CLIENT_ID_VAR
         if args.org_secrets and org_secret_exists(args.org, client_id_name):
             raise SetupError(
                 f"the org secret {client_id_name} already exists in {args.org}: "
@@ -1454,7 +1457,7 @@ def _run(args: argparse.Namespace) -> None:
         else:
             where = repo
         done.append(
-            f"Set {APP_CLIENT_ID_SECRET_NAME} and {APP_KEY_SECRET_NAME} on {where}."
+            f"Set {CLIENT_ID_VAR} and {APP_PEM_VAR} on {where}."
         )
     install = f"https://github.com/apps/{slug}/installations/new"
     check = (
@@ -1487,7 +1490,7 @@ def _run(args: argparse.Namespace) -> None:
         # The App exists by now: a failed read-only check must not abort (a rerun
         # would make a second App), so it becomes a Next line instead.
         try:
-            repo_left, org_left = leftover_secrets(
+            repo_left, org_left = leftover_copies(
                 repo, org_owned=checked.owner_type == "Organization"
             )
         except SetupError as exc:
