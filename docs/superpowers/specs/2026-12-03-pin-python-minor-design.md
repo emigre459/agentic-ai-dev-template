@@ -9,12 +9,12 @@ breaks whenever a runner image lacks that patch, and it can't satisfy both an ol
 local uv (which knows only patches released before it was built) and a newer image.
 A minor pin (`3.13`) lets setup-python take the newest 3.13 built for each image and
 lets a local uv use whichever 3.13 it has; `requires-python` (`>=3.13.5,<3.14`) still
-sets the floor. The same fix landed downstream (gridium-agent#2745, ynab-mcp PR #70).
+sets the floor. The same fix already landed in two consumer repos.
 
 ## Goals
 
 - Both `.python-version` files (root, `stacks/python/`) pin `3.13`.
-- `tests/template/test_python_pin.py`, rewritten on ynab-mcp's model:
+- `tests/template/test_python_pin.py`, rewritten on that consumer fix's test:
   - both files agree and pin a minor only (`3\.\d+`);
   - the newest `3.13.x` in setup-python's version manifest satisfies both
     pyprojects' `requires-python`; the test skips when the manifest is unreachable,
@@ -25,7 +25,7 @@ sets the floor. The same fix landed downstream (gridium-agent#2745, ynab-mcp PR 
   asserts the seeded repo's `.python-version` is `3.13`.
 - `uv_build`'s floor rises from `>=0.13.0` to `>=0.13.8` in
   `stacks/python/pyproject.toml` (the user's call at the read-back, matching
-  gridium-agent and ynab-mcp; the card left it optional).
+  the consumer repos' fix; the card left it optional).
 
 ## Non-goals
 
