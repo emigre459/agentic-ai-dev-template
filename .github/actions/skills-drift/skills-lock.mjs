@@ -17,6 +17,7 @@
 //   node skills-lock.mjs hash <dir>
 //   node skills-lock.mjs check [--root <repo>] [--template]
 //   node skills-lock.mjs write [--root <repo>] [--tag <vX.Y.Z>]
+//   node skills-lock.mjs lag [--root <repo>]
 //
 // `check` exit codes: 0 every entry matches; 1 drift or a missing folder;
 // 2 usage error, unusable lock file, or a CLI run that failed for another reason.
@@ -48,6 +49,13 @@
 // a local .DS_Store never reaches the lock); `hash` hashes every file on disk,
 // exactly as the skills CLI does.
 //
+// `lag` compares the template lock's `ref` with the newest published release
+// (`gh api repos/{owner}/{repo}/releases/latest`, run in --root; GH_CMD overrides
+// `gh`). Exit 0: in sync, no published release, or lagging under 24 hours (a
+// warning, as an Actions annotation in CI); 1: lagging 24 hours or more, counted
+// from the release's `published_at`; 2: unusable lock (entries that disagree on
+// `ref` included), a `gh` failure other than a 404, or an unreadable answer.
+//
 // Standard library only, so the action needs no `npm install`.
 
 import { execFile, spawn } from 'node:child_process';
@@ -75,12 +83,15 @@ const TEMPLATE_SKILLS_DIR = '.agents/skills';
 const TEMPLATE_SOURCE = 'emigre459/agentic-ai-dev-template';
 // The CLI version every skills-* action runs. Dependabot bumps it there.
 const CLI_PIN = new URL('../skills-cli/package.json', import.meta.url);
+// A release this old with no re-pin merged turns `lag` from a warning into a failure.
+const LAG_GRACE_HOURS = 24;
 const EXCLUDE_FILES = new Set(['metadata.json']);
 const EXCLUDE_DIRS = new Set(['.git', '__pycache__', '__pypackages__']);
 const USAGE = [
   'usage: skills-lock.mjs hash <dir>',
   '       skills-lock.mjs check [--root <repo>] [--template]',
   '       skills-lock.mjs write [--root <repo>] [--tag <vX.Y.Z>]',
+  '       skills-lock.mjs lag [--root <repo>]',
 ].join('\n');
 
 class UsageError extends Error {}
@@ -582,6 +593,73 @@ async function write(root, { tag }) {
   return 0;
 }
 
+/** Compare the template lock's pin with the newest published release; return the exit code. */
+async function lag(root) {
+  const lock = await readLock(root, { template: true });
+  const refs = [
+    ...new Set(Object.values(lock.skills).map((entry) => entry.ref).filter((ref) => typeof ref === 'string')),
+  ];
+  if (refs.length > 1) {
+    throw new RunError(`${TEMPLATE_LOCK_FILE} entries disagree on ref: ${refs.join(', ')}`);
+  }
+  const pinned = refs[0] ?? null;
+  let answer;
+  try {
+    ({ stdout: answer } = await run(process.env.GH_CMD || 'gh', ['api', 'repos/{owner}/{repo}/releases/latest'], {
+      cwd: root,
+    }));
+  } catch (error) {
+    const detail = `${error.stderr ?? ''}${error.stdout ?? ''}`;
+    if (detail.includes('HTTP 404')) {
+      console.log('NO RELEASE: no published release yet; nothing to pin.');
+      return 0;
+    }
+    throw new RunError(`cannot read the newest release with gh: ${detail.trim() || error.message}`);
+  }
+  let release;
+  try {
+    release = JSON.parse(answer);
+  } catch (error) {
+    throw new RunError(`the newest release answer is not valid JSON: ${error.message}`);
+  }
+  const tag = release?.tag_name;
+  const publishedAt = Date.parse(release?.published_at);
+  if (typeof tag !== 'string' || tag === '' || !Number.isFinite(publishedAt)) {
+    throw new RunError('the newest release answer has no usable tag_name and published_at');
+  }
+  if (pinned === tag) {
+    console.log(`IN SYNC: ${TEMPLATE_LOCK_FILE} is pinned to ${tag}, the newest release.`);
+    return 0;
+  }
+  const hours = Math.max(0, Math.floor((Date.now() - publishedAt) / 3_600_000));
+  const state = `${TEMPLATE_LOCK_FILE} is pinned to ${pinned ?? 'no release'}, but ${tag} was published ${hours}h ago.`;
+  if (hours < LAG_GRACE_HOURS) {
+    const warning =
+      `${state} Its re-pin PR (release-pin-${tag}) should be open; ` +
+      `this check fails once ${tag} is ${LAG_GRACE_HOURS} hours old.`;
+    console.log(`LAG (warning): ${warning}`);
+    if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning::${warning}`);
+    return 0;
+  }
+  console.log(
+    `LAG: ${state} Merge its re-pin PR (release-pin-${tag}), re-run the "re-pin skills" job of ` +
+      `that release's release workflow run, or run \`make skills_lock TAG=${tag}\` in a PR.`,
+  );
+  return 1;
+}
+
+function parseLagArgs(args) {
+  const options = { root: '.' };
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--root' && i + 1 < args.length) {
+      options.root = args[(i += 1)];
+    } else {
+      throw new UsageError(`unexpected argument: ${args[i]}`);
+    }
+  }
+  return options;
+}
+
 function parseCheckArgs(args) {
   const options = { root: '.', template: false };
   for (let i = 0; i < args.length; i += 1) {
@@ -627,6 +705,10 @@ async function main(argv) {
   if (command === 'write') {
     const { root, tag } = parseWriteArgs(rest);
     return write(resolve(root), { tag });
+  }
+  if (command === 'lag') {
+    const { root } = parseLagArgs(rest);
+    return lag(resolve(root));
   }
   throw new UsageError(command === undefined ? 'missing command' : `bad command or arguments: ${argv.join(' ')}`);
 }
