@@ -4,7 +4,8 @@ description: >-
   skills-lock.json. In a repo that installed the skills, the pinned skills CLI
   (../skills-cli/package.json) does the check (`npx skills check`); a newer
   upstream version is reported, not failed. The template repo checks its own
-  skills offline, against its own lock, .github/template-skills-lock.json.
+  skills offline, against its own lock, .github/template-skills-lock.json, and
+  also fails when that lock lags the newest release by 24 hours or more.
 inputs:
   root:
     description: >-
@@ -22,10 +23,25 @@ runs:
         # The CLI fetches each skill's source to compare it; a token keeps those
         # reads under the GitHub API rate limit. The job's own token only reads.
         GITHUB_TOKEN: ${{ github.token }}
+        # The template's lag check reads the latest release through `gh`.
+        GH_TOKEN: ${{ github.token }}
         DISABLE_TELEMETRY: "1"
       run: |
         args=(--root "$SKILLS_ROOT")
+        template=false
         if [ -f "$SKILLS_ROOT/scripts/init_template.py" ]; then
           args+=(--template)
+          template=true
         fi
-        node "$GITHUB_ACTION_PATH/skills-lock.mjs" check "${args[@]}"
+        # Run every check so one CI run reports them all; fail on the first
+        # non-zero status.
+        status=0
+        node "$GITHUB_ACTION_PATH/skills-lock.mjs" check "${args[@]}" || status=$?
+        if [ "$template" = true ]; then
+          lag_status=0
+          node "$GITHUB_ACTION_PATH/skills-lock.mjs" lag --root "$SKILLS_ROOT" || lag_status=$?
+          if [ "$status" -eq 0 ]; then
+            status=$lag_status
+          fi
+        fi
+        exit "$status"

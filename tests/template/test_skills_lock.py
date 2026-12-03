@@ -328,6 +328,77 @@ def test_action_yml_wires_root_template_mode_and_the_cli_env() -> None:
     assert step["env"]["DISABLE_TELEMETRY"] == "1"
 
 
+def _action_step() -> dict:
+    action = yaml.safe_load((_SCRIPT.parent / "action.yml").read_text(encoding="utf-8"))
+    (step,) = action["runs"]["steps"]
+    return step
+
+
+def test_action_runs_lag_after_the_template_check_only_in_template_mode() -> None:
+    step = _action_step()
+    run = step["run"]
+    lag = 'skills-lock.mjs" lag --root "$SKILLS_ROOT"'
+    assert lag in run
+    # Inside the template branch, after the check.
+    assert run.index("scripts/init_template.py") < run.index(lag)
+    assert run.index(' check "${args[@]}"') < run.index(lag)
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+_FAKE_SKILLS_LOCK = """\
+const cmd = process.argv[2];
+console.log(`fake ${cmd} ${process.argv.slice(3).join(" ")}`);
+process.exit(Number(process.env[cmd === "check" ? "FAKE_CHECK_RC" : "FAKE_LAG_RC"]));
+"""
+
+
+def _run_action_step(
+    tmp_path: Path, check_rc: int, lag_rc: int, *, template: bool
+) -> subprocess.CompletedProcess[str]:
+    action_dir = tmp_path / "action"
+    action_dir.mkdir(exist_ok=True)
+    (action_dir / "skills-lock.mjs").write_text(_FAKE_SKILLS_LOCK, encoding="utf-8")
+    root = tmp_path / "root"
+    (root / "scripts").mkdir(parents=True, exist_ok=True)
+    if template:
+        (root / "scripts" / "init_template.py").write_text("", encoding="utf-8")
+    env = {
+        **os.environ,
+        "SKILLS_ROOT": str(root),
+        "GITHUB_ACTION_PATH": str(action_dir),
+        "FAKE_CHECK_RC": str(check_rc),
+        "FAKE_LAG_RC": str(lag_rc),
+    }
+    bash = shutil.which("bash") or "bash"
+    return subprocess.run(  # nosec B603 -- fixed argv, the action's own script
+        [bash, "-eo", "pipefail", "-c", _action_step()["run"]],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("check_rc", "lag_rc", "expected"),
+    [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 2, 1)],
+)
+def test_action_reports_both_checks_and_fails_on_either(
+    tmp_path: Path, check_rc: int, lag_rc: int, expected: int
+) -> None:
+    result = _run_action_step(tmp_path, check_rc, lag_rc, template=True)
+    assert result.returncode == expected
+    assert "fake check" in result.stdout
+    assert "fake lag --root" in result.stdout
+
+
+def test_action_skips_lag_outside_template_mode(tmp_path: Path) -> None:
+    result = _run_action_step(tmp_path, 0, 1, template=False)
+    assert result.returncode == 0
+    assert "fake check" in result.stdout
+    assert "fake lag" not in result.stdout
+
+
 def test_the_cli_pin_is_exact() -> None:
     pin = json.loads(_PIN_FILE.read_text())
     assert pin["private"] is True
