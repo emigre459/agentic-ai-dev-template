@@ -1,6 +1,6 @@
 """Pin build-from-issue's handling of definition-of-done (DoD) cards (#116).
 
-`clean-up-kanban` §1b defines the DoD card and `plan-issues` creates and wires
+`references/kanban-conventions.md` §1b defines the DoD card and `plan-issues` creates and wires
 it; `build-from-issue` is where one gets finished. So it proposes the DoD card
 once its siblings close (Steps 0 and 11b, via §7's own-children exclusion),
 runs a verification path instead of a PR when a DoD card is the target, and
@@ -17,7 +17,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _SKILLS = _REPO / ".agents" / "skills"
 _SKILL = _SKILLS / "build-from-issue" / "SKILL.md"
 _REF = _SKILLS / "build-from-issue" / "references" / "definition-of-done.md"
-_KANBAN = _SKILLS / "clean-up-kanban" / "SKILL.md"
+_KANBAN = _SKILLS / "build-from-issue" / "references" / "kanban-conventions.md"
 _README = _REPO / "README.md"
 
 _REF_SECTIONS = (
@@ -170,7 +170,7 @@ def test_filing_rule() -> None:
         "`.agents/skill-config/kanban.md`",
         "default 20",
         "sub_issues_summary.total",
-        "Phase 5",
+        "/dependencies/blocked_by -F issue_id=<card-db-id>",
         "`definition-of-done`",
         "dependent = the DoD card",
     ):
@@ -181,6 +181,13 @@ def test_rehome_drops_the_old_dod_edge() -> None:
     rule = _ref("Filing cards under an epic")
     assert "old epic's DoD card" in rule
     assert "-X DELETE" in rule
+
+
+def test_filing_rule_states_the_dod_lookup_itself() -> None:
+    """build-from-issue finds the DoD card without reading plan-issues (#124)."""
+    rule = _ref("Filing cards under an epic")
+    assert '.name=="definition-of-done"' in rule
+    assert "plan-issues" not in rule
 
 
 def test_filing_rule_creates_missing_dod_card() -> None:
