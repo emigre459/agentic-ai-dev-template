@@ -11,6 +11,12 @@ on:
   merge_group:
     types: [checks_requested]
 
+# Read-only token for every job: none of them writes. Outside every STACK marker
+# so repos made from the template keep it (CodeQL's
+# actions/missing-workflow-permissions flags a workflow without one).
+permissions:
+  contents: read
+
 # >>> STACK:template
 # Each stack runs lint / tests / security as separate parallel jobs. Job ids
 # carry a stack prefix because both stacks coexist pre-init (duplicate job ids

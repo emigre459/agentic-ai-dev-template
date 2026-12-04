@@ -567,12 +567,16 @@ drops the job's own token to `contents: read`, because every write goes through
 the App or PAT token. One recopy picks up both.
 
 The second is the drift check, a job in your CI workflow. Name it `skills drift`, so
-it can be a required check:
+it can be a required check. It only reads the repo, so it keeps its token read-only;
+without a `permissions:` block here or at the top of your workflow, CodeQL flags the
+job (`actions/missing-workflow-permissions`):
 
 ```yaml
   skills-drift:
     name: skills drift
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
