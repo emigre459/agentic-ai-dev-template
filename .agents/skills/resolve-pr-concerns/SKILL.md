@@ -41,6 +41,21 @@ python3 <skill-dir>/scripts/single_flight.py suite -- make pr_check
 
 While it waits it names the session holding the lock; every worktree of the repo shares the one lock, and `SINGLE_FLIGHT=0` (or CI) runs the command unlocked. A fix whose diff qualifies for the light check in the `pr-check-scope` rule (nothing that can change what the whole suite sees: no code, config or shared test fixtures) runs that rule's light check instead, and CI's required checks stay the full gate; if the repo has no `pr-check-scope` rule, run the full `make pr_check`. The user-typed `pr-check` skill wraps the same command; `run-tests` wraps `make tests`. **`make tests` is not a substitute**: it is the fast iteration target (no coverage gate, no security scan), so a green `make tests` says nothing about the gate. A merge-ready claim rests on the **actual terminal check results** (`wait_for_pr_checks.py`, `gh pr checks`, `merge_gate.py`), read fresh — never predicted from a local run.
 
+## When a called skill isn't installed
+
+A called skill is missing when it isn't listed by the harness (or its folder is absent from the skills directory). Then do that step as its row says. For a missing skill from this template, tell the user how to get it: install it from the source and ref `skills-lock.json` records for this skill, `npx skills add <source>#<ref> --skill <name>`; without `skills-lock.json`, use the repo the other skills came from (its README's install line) at its latest release tag (the user runs it; this skill never installs tools). For a missing `superpowers:` skill, recommend installing the `superpowers` plugin in the harness (no command: plugin installs differ per harness).
+
+| Called skill | Without it |
+|---|---|
+| `superpowers:receiving-code-review` | Check each concern against the code before implementing it; push back when it's wrong; no performative agreement. |
+| `superpowers:test-driven-development` | Per fix: write the failing test, watch it fail, write the fix, watch it pass. |
+| `superpowers:systematic-debugging` | Find the root cause before patching. |
+| `superpowers:dispatching-parallel-agents` | Fix serially (Step 4c). |
+| `superpowers:using-git-worktrees` | `git worktree add` (or the harness's native worktree tool). |
+| `superpowers:requesting-code-review` | Dispatch a review subagent on the PR's SHA range, or self-review the diff. |
+| `superpowers:verification-before-completion` | Back every status claim with fresh command output. |
+| `upgrade-deps` | List the foldable dependency PRs for the user and leave them open (recommend installing it). |
+
 ## The configured reviewer
 
 The automated PR reviewer is **not hardcoded**: `.github/pr-reviewer.json` names it (`active`) and declares its adapter. First check whether one is active at all:
