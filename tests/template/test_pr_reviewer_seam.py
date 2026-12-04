@@ -656,20 +656,22 @@ def test_full_check_runs_through_the_single_flight_lock(path: Path) -> None:
 def test_single_flight_full_check_is_allow_listed() -> None:
     """Skills run the full gate through the lock; agents must not hit a prompt."""
     settings = json.loads((_REPO / ".claude" / "settings.json").read_text())
-    expected = (
-        "Bash(python3 .agents/skills/resolve-pr-concerns/scripts/single_flight.py "
-        "suite -- make pr_check)"
-    )
-    assert expected in settings["permissions"]["allow"], (
-        f"Add {expected!r} to .claude/settings.json permissions.allow so agents can "
-        "run the locked full check without a prompt."
-    )
+    for skill in _LOCK_SKILLS:
+        expected = f"Bash({_anchored_lock(skill)})"
+        assert expected in settings["permissions"]["allow"], (
+            f"Add {expected!r} to .claude/settings.json permissions.allow so agents "
+            "can run the locked full check without a prompt."
+        )
 
 
-_ANCHORED_LOCK = (
-    "python3 .agents/skills/resolve-pr-concerns/scripts/single_flight.py "
-    "suite -- make pr_check"
-)
+_LOCK_SKILLS = ("resolve-pr-concerns", "pr-check", "build-from-issue", "upgrade-deps")
+
+
+def _anchored_lock(skill: str) -> str:
+    return (
+        f"python3 .agents/skills/{skill}/scripts/single_flight.py "
+        "suite -- make pr_check"
+    )
 
 
 def test_pr_check_allow_lists_only_the_anchored_lock_command() -> None:
@@ -678,12 +680,12 @@ def test_pr_check_allow_lists_only_the_anchored_lock_command() -> None:
     end = lines.index("---", 1)
     allowed = str(yaml.safe_load("\n".join(lines[1:end]))["allowed-tools"])
     body = "\n".join(lines[end + 1 :])
-    assert f"Bash({_ANCHORED_LOCK})" in allowed
+    assert f"Bash({_anchored_lock('pr-check')})" in allowed
     assert "*single_flight.py" not in allowed
     # The body keeps the placeholder (validate.py: a skill runs only its own scripts
-    # by a concrete path) and names the canonical dir the entry is anchored to.
-    assert "<resolve-pr-concerns skill dir>/scripts/single_flight.py" in body
-    assert "`.agents/skills/resolve-pr-concerns`" in body
+    # by a concrete path) and runs this skill's own copy.
+    assert "<skill-dir>/scripts/single_flight.py" in body
+    assert "resolve-pr-concerns" not in body
 
 
 def test_release_check_skips_repos_without_release_pieces() -> None:
