@@ -785,3 +785,53 @@ def test_incremental_counts_a_check_on_the_head() -> None:
         [_command(REQUEST, _TRIGGER)], CODERABBIT, head_sha="abc123", checks=[_check()]
     )
     assert result.outcome == "finished"
+
+
+# --- verdict from GitHub data when no summary pattern matches ------------------
+
+_CLEAN_SUMMARY = "No actionable comments were generated in the recent review."
+_WINDOW = [("2026-12-01T10:00:00Z", "2026-12-01T10:10:00Z")]
+
+
+def _reviewed_without_summary(
+    reviews: Sequence[dict[str, Any]],
+    checks: Sequence[Any] = (),
+    windows: Sequence[tuple[str, str]] = (),
+) -> bool:
+    return bool(
+        reviewer_state.head_reviewed_without_summary(
+            list(reviews), "abc123", CODERABBIT, list(windows), list(checks)
+        )
+    )
+
+
+def test_a_findings_review_in_a_window_is_reviewed_without_a_summary() -> None:
+    assert _reviewed_without_summary([_rabbit(_V2_FINDINGS)], windows=_WINDOW)
+
+
+def test_a_finished_check_with_no_review_is_reviewed_without_a_summary() -> None:
+    assert _reviewed_without_summary([], checks=[_check()])
+
+
+def test_a_finished_check_on_another_sha_proves_nothing() -> None:
+    other = CheckEvent("def456", "check_run", ANCHOR, DONE, "finished")
+    assert not _reviewed_without_summary([], checks=[other])
+
+
+def test_a_not_reviewed_check_on_the_head_proves_nothing() -> None:
+    assert not _reviewed_without_summary([], checks=[_check("not_reviewed")])
+
+
+def test_a_review_outside_every_window_proves_nothing() -> None:
+    assert not _reviewed_without_summary([_rabbit(_V2_FINDINGS)])
+
+
+def test_a_summary_matching_the_clean_pattern_is_left_to_the_pattern_path() -> None:
+    assert not _reviewed_without_summary(
+        [_rabbit(_CLEAN_SUMMARY)], checks=[_check()], windows=_WINDOW
+    )
+
+
+def test_thread_verdict() -> None:
+    assert reviewer_state.thread_verdict(0) == ("pass", 0)
+    assert reviewer_state.thread_verdict(3) == ("findings", 3)

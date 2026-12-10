@@ -1020,6 +1020,32 @@ def _live(review: Mapping[str, Any]) -> bool:
     return str(review.get("state") or "").upper() != "DISMISSED"
 
 
+def _bot_reviews_on_head(
+    reviews: Iterable[Mapping[str, Any]],
+    head_sha: str | None,
+    adapter: ReviewerAdapter,
+) -> list[Mapping[str, Any]]:
+    """Return the live bot reviews that cover ``head_sha``."""
+    return [
+        r
+        for r in reviews
+        if (r.get("user") or {}).get("login") in adapter.bot_logins
+        and _live(r)
+        and _on_head(r, head_sha, adapter)
+    ]
+
+
+def _in_a_window(
+    reviews: Iterable[Mapping[str, Any]], windows: Sequence[tuple[str, str]]
+) -> bool:
+    """Return whether any review was submitted inside one of ``windows``."""
+    return any(
+        start <= (r.get("submitted_at") or "") <= end
+        for r in reviews
+        for start, end in windows
+    )
+
+
 def review_verdict(
     reviews: Iterable[Mapping[str, Any]],
     head_sha: str | None,
@@ -1052,21 +1078,10 @@ def review_verdict(
         ``"pass"`` (clean), ``"findings"`` (with the reported count), or ``"none"``
         (the reviewer has not reviewed this SHA -- trigger it), and the count.
     """
-    on_head = [
-        r
-        for r in reviews
-        if (r.get("user") or {}).get("login") in adapter.bot_logins
-        and _live(r)
-        and _on_head(r, head_sha, adapter)
-    ]
+    on_head = _bot_reviews_on_head(reviews, head_sha, adapter)
     candidates = [r for r in on_head if _is_summary(r.get("body") or "", adapter)]
     if not candidates:
-        in_window = any(
-            start <= (r.get("submitted_at") or "") <= end
-            for r in on_head
-            for start, end in windows
-        )
-        return ("pass", 0) if in_window else ("none", 0)
+        return ("pass", 0) if _in_a_window(on_head, windows) else ("none", 0)
     newest = max(candidates, key=lambda r: r.get("submitted_at") or "")
     body = newest.get("body") or ""
     if adapter.clean_pattern.search(body):
@@ -1075,6 +1090,61 @@ def review_verdict(
     if match:
         return ("findings", int(match.group(1)))
     return ("none", 0)
+
+
+def head_reviewed_without_summary(
+    reviews: Sequence[Mapping[str, Any]],
+    head_sha: str,
+    adapter: ReviewerAdapter,
+    windows: Sequence[tuple[str, str]],
+    checks: Sequence[CheckEvent],
+) -> bool:
+    """Return whether the head was reviewed but no summary pattern judges it.
+
+    True when no live bot review on ``head_sha`` is a summary (the pattern path owns
+    those) and the review is evidenced either by a live bot review on the head inside
+    one of ``windows``, or by a ``finished`` check event on ``head_sha``.
+
+    Parameters
+    ----------
+    reviews : Sequence[Mapping[str, Any]]
+        PR reviews as returned by the GitHub API.
+    head_sha : str
+        Full head commit SHA.
+    adapter : ReviewerAdapter
+        Configured reviewer adapter.
+    windows : Sequence[tuple[str, str]]
+        Completed review windows from ``finished_windows``.
+    checks : Sequence[CheckEvent]
+        Normalized check events from ``check_events``.
+
+    Returns
+    -------
+    bool
+        Whether the verdict should come from the head's review threads.
+    """
+    on_head = _bot_reviews_on_head(reviews, head_sha, adapter)
+    if any(_is_summary(r.get("body") or "", adapter) for r in on_head):
+        return False
+    return _in_a_window(on_head, windows) or any(
+        c.sha == head_sha and c.outcome == "finished" for c in checks
+    )
+
+
+def thread_verdict(open_count: int) -> tuple[str, int]:
+    """Return the verdict for a reviewed head from its open review threads.
+
+    Parameters
+    ----------
+    open_count : int
+        Number of unresolved reviewer threads.
+
+    Returns
+    -------
+    tuple[str, int]
+        ``("findings", open_count)`` when any are open, else ``("pass", 0)``.
+    """
+    return ("findings", open_count) if open_count > 0 else ("pass", 0)
 
 
 def open_findings(
