@@ -1361,3 +1361,31 @@ def test_empty_and_dot_lock_keys_are_skipped(tmp_path: Path) -> None:
         ".agents/skills/ok",
         ".claude/skills/ok",
     )
+
+
+# --- The gate warns when it cannot read the reviewer's check runs (#156) ------
+
+_REMEDY = "Add `checks: read` to the permissions of the workflow."
+
+
+def _run_with_check_signal(monkeypatch: Any, signal: Any) -> None:
+    """Run ``post_for_pr`` against a state whose ``check_signal`` is ``signal``."""
+    head = _Head([_state(check_signal=signal)])
+    _run(monkeypatch, head)
+
+
+def test_an_unavailable_check_signal_warns_once_with_the_remedy(
+    monkeypatch: Any, capsys: Any
+) -> None:
+    signal = {"state": "unavailable", "error": "HTTP 403", "remedy": _REMEDY}
+    _run_with_check_signal(monkeypatch, signal)
+    out = capsys.readouterr().out
+    assert out.count(f"::warning::{_REMEDY}") == 1
+
+
+@pytest.mark.parametrize("signal", [{"state": "available"}, {"state": "off"}, None])
+def test_an_available_or_off_check_signal_does_not_warn(
+    monkeypatch: Any, capsys: Any, signal: Any
+) -> None:
+    _run_with_check_signal(monkeypatch, signal)
+    assert "::warning::" not in capsys.readouterr().out

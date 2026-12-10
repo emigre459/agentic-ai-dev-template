@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -835,3 +837,224 @@ def test_a_summary_matching_the_clean_pattern_is_left_to_the_pattern_path() -> N
 def test_thread_verdict() -> None:
     assert reviewer_state.thread_verdict(0) == ("pass", 0)
     assert reviewer_state.thread_verdict(3) == ("findings", 3)
+
+
+# --- collect_state: fetching checks and degrading without `checks: read` ------
+
+HEAD = "a1" * 20
+OLD = "b2" * 20
+_REFUSED = (
+    "GraphQL: Resource not accessible by integration "
+    "(repository.pullRequest.commits.nodes.0.commit.checkSuites)"
+)
+_REMEDY_TEXT = "checks: read"
+_OPEN_THREAD = {
+    "id": "T1",
+    "isResolved": False,
+    "comments": {
+        "nodes": [
+            {
+                "author": {"login": "coderabbitai[bot]"},
+                "path": "a.py",
+                "line": 3,
+                "body": "Guard the empty list.",
+            }
+        ]
+    },
+}
+
+
+def _sha(n: int) -> str:
+    return f"{n:040x}"
+
+
+def _gh_fake(
+    *,
+    comments: Sequence[dict[str, Any]] = (),
+    reviews: Sequence[dict[str, Any]] = (),
+    pr_commits: Sequence[str] = (HEAD,),
+    checks_by_sha: dict[str, list[dict[str, Any]]] | None = None,
+    threads: Sequence[dict[str, Any]] = (),
+    refuse: str | None = None,
+    calls: list[str] | None = None,
+) -> Any:
+    """Fake ``_gh_json``: the threads query, the checks query, reviews, comments."""
+    by_sha = checks_by_sha or {}
+
+    def _node(sha: str) -> dict[str, Any]:
+        return _commit(sha, by_sha.get(sha, []))
+
+    def _gh_json(args: list[str]) -> Any:
+        joined = " ".join(args)
+        if calls is not None:
+            calls.append(joined)
+        if "graphql" in args and "checkSuites" in joined:
+            if refuse is not None:
+                raise subprocess.CalledProcessError(1, ["gh"], stderr=refuse)
+            repository: dict[str, Any] = {
+                "pullRequest": {
+                    "commits": {"nodes": [{"commit": _node(s)} for s in pr_commits]}
+                }
+            }
+            for alias, oid in re.findall(
+                r'(x\d+): object\(oid: "([0-9a-f]+)"\)', joined
+            ):
+                repository[alias] = _node(oid)
+            return {"data": {"repository": repository}}
+        if "graphql" in args:
+            pull = {
+                "headRefOid": HEAD,
+                "mergeStateStatus": "CLEAN",
+                "commits": {
+                    "nodes": [{"commit": {"committedDate": "2026-12-01T09:00:00Z"}}]
+                },
+                "prCommits": {"nodes": [{"commit": {"oid": s}} for s in pr_commits]},
+                "reviewThreads": {"nodes": list(threads)},
+            }
+            return {"data": {"repository": {"pullRequest": pull}}}
+        if any(a.endswith("/reviews") for a in args):
+            return list(reviews)
+        if any(a.endswith("/comments") for a in args):
+            return list(comments)
+        if any(a.endswith("/statuses") for a in args):
+            return []
+        raise AssertionError(f"unexpected gh call: {args}")
+
+    return _gh_json
+
+
+def _finished_run_on(sha: str) -> dict[str, list[dict[str, Any]]]:
+    return {sha: [_run(name="CodeRabbit", started=ANCHOR, completed=DONE)]}
+
+
+def _head_review(body: str = _V2_FINDINGS) -> dict[str, Any]:
+    return {**_rabbit(body), "commit_id": HEAD}
+
+
+def test_a_finished_check_on_the_head_finishes_a_reply_less_request(
+    monkeypatch: Any,
+) -> None:
+    fake = _gh_fake(comments=[_command(REQUEST)], checks_by_sha=_finished_run_on(HEAD))
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["final_review_outcome"] == "finished"
+    assert state["verdict"] == "pass"
+    assert state["reported_finding_count"] == 0
+    assert state["check_signal"] == {"state": "available"}
+
+
+def test_a_review_in_the_new_format_with_an_open_thread_reads_as_findings(
+    monkeypatch: Any,
+) -> None:
+    fake = _gh_fake(
+        comments=[_command(REQUEST)], reviews=[_head_review()], threads=[_OPEN_THREAD]
+    )
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["final_review_outcome"] == "finished"
+    assert state["verdict"] == "findings"
+    assert state["reported_finding_count"] == 1
+
+
+def test_without_checks_read_the_review_signal_still_finishes(
+    monkeypatch: Any,
+) -> None:
+    fake = _gh_fake(
+        comments=[_command(REQUEST)],
+        reviews=[_head_review()],
+        threads=[_OPEN_THREAD],
+        refuse=_REFUSED,
+    )
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    signal = state["check_signal"]
+    assert signal["state"] == "unavailable"
+    assert signal["error"] == _REFUSED
+    assert _REMEDY_TEXT in signal["remedy"]
+    assert state["final_review_outcome"] == "finished"
+    assert state["verdict"] == "findings"
+
+
+def test_an_http_403_is_also_a_refusal(monkeypatch: Any) -> None:
+    fake = _gh_fake(comments=[_command(REQUEST)], refuse="gh: HTTP 403\nmore")
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["check_signal"]["state"] == "unavailable"
+    assert state["check_signal"]["error"] == "gh: HTTP 403"
+
+
+def test_any_other_gh_failure_propagates(monkeypatch: Any) -> None:
+    fake = _gh_fake(comments=[_command(REQUEST)], refuse="gh: HTTP 502")
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    with pytest.raises(subprocess.CalledProcessError):
+        reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+
+
+def test_signals_off_issue_no_checks_query(monkeypatch: Any) -> None:
+    calls: list[str] = []
+    fake = _gh_fake(comments=[_command(REQUEST)], calls=calls)
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, OFF)
+    assert state["check_signal"] == {"state": "off"}
+    assert not any("checkSuites" in c for c in calls)
+
+
+def test_a_sha_that_is_a_pr_commit_and_a_review_commit_is_queried_once(
+    monkeypatch: Any,
+) -> None:
+    calls: list[str] = []
+    review = {**_rabbit(_V2_FINDINGS), "commit_id": OLD}
+    fake = _gh_fake(
+        comments=[_command(REQUEST)],
+        reviews=[review],
+        pr_commits=[OLD, HEAD],
+        checks_by_sha=_finished_run_on(OLD),
+        calls=calls,
+    )
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    (query,) = [c for c in calls if "checkSuites" in c]
+    assert "object(oid" not in query
+
+
+def test_a_duplicate_alias_gives_no_duplicate_events(monkeypatch: Any) -> None:
+    fake = _gh_fake(pr_commits=[OLD, HEAD], checks_by_sha=_finished_run_on(OLD))
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    events, signal = reviewer_state.fetch_check_events(
+        "octo/example", 7, CODERABBIT, [OLD, OLD]
+    )
+    assert [e.sha for e in events] == [OLD]
+    assert signal == {"state": "available"}
+
+
+def test_a_sha_only_a_review_names_is_found_past_100_commits(
+    monkeypatch: Any,
+) -> None:
+    pr_commits = [_sha(i) for i in range(1, 101)] + [HEAD]
+    fake = _gh_fake(pr_commits=pr_commits, checks_by_sha=_finished_run_on(OLD))
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    events, _ = reviewer_state.fetch_check_events("octo/example", 7, CODERABBIT, [OLD])
+    assert [(e.sha, e.outcome) for e in events] == [(OLD, "finished")]
+
+
+def test_a_summary_names_its_reviewed_sha_and_the_extras_are_capped(
+    monkeypatch: Any,
+) -> None:
+    calls: list[str] = []
+    reviews = [
+        {
+            **_rabbit(_V2_FINDINGS, submitted=f"2026-12-01T10:{i:02d}:00Z"),
+            "commit_id": _sha(i),
+        }
+        for i in range(1, 60)
+    ]
+    summary = _comment(f"between {_sha(500)} and {_sha(501)}", "2026-12-01T11:00:00Z")
+    fake = _gh_fake(comments=[_command(REQUEST), summary], reviews=reviews, calls=calls)
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    (query,) = [c for c in calls if "checkSuites" in c]
+    queried = re.findall(r'object\(oid: "([0-9a-f]+)"\)', query)
+    assert len(queried) == 50
+    assert _sha(501) in queried
+    assert _sha(59) in queried and _sha(11) in queried
+    assert _sha(10) not in queried

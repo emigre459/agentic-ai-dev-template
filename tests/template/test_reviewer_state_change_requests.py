@@ -229,6 +229,8 @@ def test_a_bad_knob_fails_loudly(tmp_path: Path, rounds: dict[str, Any]) -> None
 
 def _fake_gh(comments: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> Any:
     def _fake(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args:
             return {
                 "data": {

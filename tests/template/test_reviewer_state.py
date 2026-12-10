@@ -543,6 +543,8 @@ def test_collect_state_surfaces_merge_state_and_reviewer(monkeypatch: Any) -> No
     """The emitted payload carries the field and the reviewer the agent must act on."""
 
     def _fake_gh_json(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args:
             return {
                 "data": {
@@ -575,6 +577,8 @@ def test_collect_state_surfaces_merge_state_and_reviewer(monkeypatch: Any) -> No
 def _fake_gh(reviews: list[Any], comments: list[Any], calls: list[str]) -> Any:
     def _gh_json(args: list[str]) -> Any:
         calls.append(" ".join(args))
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args:
             return {
                 "data": {
@@ -1856,6 +1860,8 @@ def _fake_gh_timeline(
         if any(a.endswith("/statuses") for a in args):
             assert any(f"commits/{head}/statuses" in a for a in args)
             return statuses
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args:
             return {
                 "data": {

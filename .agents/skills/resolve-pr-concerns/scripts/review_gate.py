@@ -761,7 +761,11 @@ def _post(repo: str, sha: str, state: str, description: str) -> None:
 
 
 def _want(
-    repo: str, pr: int, adapter: reviewer_state.ReviewerAdapter | None
+    repo: str,
+    pr: int,
+    adapter: reviewer_state.ReviewerAdapter | None,
+    *,
+    warn: bool = True,
 ) -> tuple[str, tuple[str, str] | None]:
     """Return (head SHA, status to post) for ``pr``; no status when nothing gates it.
 
@@ -776,6 +780,10 @@ def _want(
             return head, lane_pass
         return _ownership(repo, pr, None)
     state = reviewer_state.collect_state(repo, pr, adapter)
+    signal = state.get("check_signal") or {}
+    if warn and signal.get("state") == "unavailable":
+        # A workflow annotation: the gate still runs, on the review signal alone.
+        print(f"::warning::{signal['remedy']}")
     head_sha = state["head_sha"]
     _, lane_pass = _skills_update(repo, pr, head_sha)
     if lane_pass is not None:
@@ -827,7 +835,7 @@ def post_for_pr(
     """
     posts = 0
     while True:
-        head_sha, want = _want(repo, pr, adapter)
+        head_sha, want = _want(repo, pr, adapter, warn=posts == 0)
         # Never a later head: a push mid-run triggers its own run for the new head.
         if (
             want is None

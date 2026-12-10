@@ -950,6 +950,11 @@ query($owner:String!, $name:String!, $pr:Int!) {
       commits(last: 1) {
         nodes { commit { committedDate } }
       }
+      # The PR's own commits, so a SHA the checks query already covers is not
+      # fetched again as an alias.
+      prCommits: commits(last: 100) {
+        nodes { commit { oid } }
+      }
       reviewThreads(first:100) {
         nodes {
           id
@@ -2836,6 +2841,148 @@ def _same_patch_carry(repo: str, pr: int, head_sha: str, source: CarrySource) ->
         return False
 
 
+_CHECKS_QUERY_HEAD = """
+query($owner:String!, $name:String!, $pr:Int!, $checkName:String!) {
+  repository(owner:$owner, name:$name) {
+    pullRequest(number:$pr) {
+      commits(last: 100) { nodes { commit { ...CheckData } } }
+    }
+"""
+
+_CHECKS_FRAGMENT = """
+fragment CheckData on Commit {
+  oid
+  checkSuites(first: 50) {
+    nodes {
+      app { slug }
+      checkRuns(first: 50, filterBy: {checkName: $checkName}) {
+        nodes { name status conclusion startedAt completedAt title }
+      }
+    }
+  }
+"""
+
+_STATUS_FIELDS = """
+  status { contexts { context state description createdAt creator { login } } }
+"""
+
+_FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
+# GitHub refuses the checks query this way when the token lacks ``checks: read``.
+_CHECKS_REFUSED = re.compile(r"Resource not accessible by integration|HTTP 403")
+_MAX_EXTRA_SHAS = 50
+_CHECKS_REMEDY = (
+    "Add `checks: read` to the permissions of .github/workflows/review-gate.yml "
+    "so the gate can read the reviewer's check runs."
+)
+
+
+def fetch_check_events(
+    repo: str, pr: int, adapter: ReviewerAdapter, extra_shas: Iterable[str]
+) -> tuple[list[CheckEvent], dict[str, Any]]:
+    """Fetch the reviewer's check runs (and statuses) from GitHub as events.
+
+    One GraphQL call reads the PR's last 100 commits plus one ``object(oid:)`` alias
+    per extra SHA (full SHAs only, deduped, at most 50, in the order given -- pass
+    the newest first). A token without ``checks: read`` is refused by GitHub; that
+    refusal (and only that) degrades to no events and an ``unavailable`` signal, so
+    the review signal and the reply patterns still decide.
+
+    Parameters
+    ----------
+    repo : str
+        Repository as ``owner/name``.
+    pr : int
+        Pull request number.
+    adapter : ReviewerAdapter
+        Configured reviewer adapter.
+    extra_shas : Iterable[str]
+        Commits beyond the PR's last 100 that a review or summary names.
+
+    Returns
+    -------
+    tuple[list[CheckEvent], dict[str, Any]]
+        The events and the ``check_signal`` report: ``{"state": "off"}`` when the
+        adapter has no check signal (no call is made), ``{"state": "available"}``,
+        or ``{"state": "unavailable", "error": ..., "remedy": ...}``.
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        ``gh`` failed for any reason other than the permission refusal.
+    """
+    spec = adapter.completion_signals.check
+    if spec is None:
+        return [], {"state": "off"}
+    owner, name = repo.split("/", 1)
+    extras = list(
+        dict.fromkeys(s.lower() for s in extra_shas if _FULL_SHA.fullmatch(s))
+    )[:_MAX_EXTRA_SHAS]
+    aliases = "".join(
+        f'    x{i}: object(oid: "{sha}") {{ ... on Commit {{ ...CheckData }} }}\n'
+        for i, sha in enumerate(extras)
+    )
+    fragment = _CHECKS_FRAGMENT + (_STATUS_FIELDS if "status" in spec.sources else "")
+    query = f"{_CHECKS_QUERY_HEAD}{aliases}  }}\n}}\n{fragment}}}\n"
+    try:
+        graph = _gh_json(
+            [
+                "api",
+                "graphql",
+                "-f",
+                f"query={query}",
+                "-F",
+                f"owner={owner}",
+                "-F",
+                f"name={name}",
+                "-F",
+                f"pr={pr}",
+                "-f",
+                f"checkName={spec.name}",
+            ]
+        )
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
+        if not _CHECKS_REFUSED.search(stderr):
+            raise
+        error = stderr.strip().splitlines()[0] if stderr.strip() else ""
+        return [], {"state": "unavailable", "error": error, "remedy": _CHECKS_REMEDY}
+    repository = ((graph or {}).get("data") or {}).get("repository") or {}
+    pull = repository.get("pullRequest") or {}
+    commits = [node.get("commit") for node in _nodes(pull.get("commits"), "nodes")] + [
+        value for key, value in repository.items() if key != "pullRequest"
+    ]
+    return check_events([c for c in commits if c], adapter), {"state": "available"}
+
+
+def _check_shas(
+    reviews: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    known: Iterable[str],
+) -> list[str]:
+    """Return the commits a bot review or summary names that need their own query.
+
+    Newest review first; ``known`` (the PR's last 100 commits, already queried) are
+    left out so a SHA is never fetched twice.
+    """
+    skip = set(known)
+    named: list[str] = []
+    bot_reviews = sorted(
+        (
+            r
+            for r in reviews
+            if (r.get("user") or {}).get("login") in adapter.bot_logins
+        ),
+        key=lambda r: r.get("submitted_at") or "",
+        reverse=True,
+    )
+    for review in bot_reviews:
+        named += [
+            review.get("commit_id") or "",
+            _reviewed_sha(review.get("body") or "", adapter) or "",
+        ]
+    return [s for s in dict.fromkeys(named) if s and s not in skip]
+
+
 def collect_state(
     repo: str,
     pr: int,
@@ -2911,11 +3058,36 @@ def collect_state(
         )
         first_status = min((st.get("created_at") or "" for st in statuses), default="")
     head_at = max(committed_at, first_status)
-    final = final_review_outcome(comments, raw_reviews, adapter)
-    incremental = incremental_review(comments, adapter, raw_reviews, head_sha)
-    windows = finished_windows(comments, adapter)
+    checks, check_signal = fetch_check_events(
+        repo,
+        pr,
+        adapter,
+        _check_shas(
+            reviews,
+            adapter,
+            (
+                ((n or {}).get("commit") or {}).get("oid")
+                for n in (pull.get("prCommits") or {}).get("nodes") or []
+            ),
+        ),
+    )
+    final = final_review_outcome(comments, raw_reviews, adapter, checks=checks)
+    incremental = incremental_review(
+        comments, adapter, raw_reviews, head_sha, checks=checks
+    )
+    windows = finished_windows(comments, adapter, reviews=raw_reviews, checks=checks)
+    findings = open_findings(threads, adapter)
+    unthreaded = unthreaded_findings(raw_reviews, comments, head_sha, adapter)
 
     verdict, count = review_verdict(reviews, head_sha, adapter, windows)
+    if (
+        verdict in ("none", "pass")
+        and count == 0
+        and head_reviewed_without_summary(reviews, head_sha, adapter, windows, checks)
+    ):
+        # The head was reviewed but no summary pattern judges it (the reviewer's
+        # newer layout carries no count): its open threads are the verdict.
+        verdict, count = thread_verdict(len(findings) + len(unthreaded))
     # A trigger older than the head asked about an earlier commit, so its answer
     # (running, or "no changes") says nothing about this head. A verdict-bearing
     # reviewer review of this head posted after the request also proves the request
@@ -2945,7 +3117,6 @@ def collect_state(
             verdict, count = source.verdict, source.finding_count
             carried_from, carry_reason = source.sha, "same_patch"
     running = incremental.outcome == "pending" and on_head
-    findings = open_findings(threads, adapter)
     unresolved_total = sum(1 for t in threads if not t.get("isResolved"))
     return {
         "head_sha": head_sha,
@@ -2957,6 +3128,9 @@ def collect_state(
         "reviewer": adapter.key,
         "reviewer_name": adapter.display_name,
         "check_name": adapter.check_name,
+        # Whether the reviewer's check runs could be read: off, available, or
+        # unavailable (with the error and the remedy) without ``checks: read``.
+        "check_signal": check_signal,
         # The adapter's repo-owned notes file, resolved and checked (absolute path),
         # read after the bundled references/reviewers/<key>.md; null when it has none.
         "notes": adapter.notes_file,
@@ -2973,9 +3147,7 @@ def collect_state(
         # The newest trigger covered this head and has no answer yet: wait for it
         # rather than stack a second request.
         "review_running": running,
-        "unthreaded_findings": unthreaded_findings(
-            raw_reviews, comments, head_sha, adapter
-        ),
+        "unthreaded_findings": unthreaded,
         # A reviewer with a local review never takes a trigger on the PR: its fix
         # rounds run locally (``local_review.py``) and the PR's one review request
         # is the final full review.
