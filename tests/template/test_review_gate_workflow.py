@@ -38,17 +38,38 @@ def test_review_gate_triggers_and_permissions() -> None:
         "pull_request_target",
         "issue_comment",
         "pull_request_review",
+        "check_run",
         "merge_group",
         "workflow_dispatch",
         "schedule",
     }
     assert wf["on"]["issue_comment"] == {"types": ["created", "edited"]}
+    assert wf["on"]["check_run"] == {"types": ["completed"]}
     assert wf["permissions"] == {
         "contents": "read",
         "pull-requests": "read",
         "issues": "read",
+        "checks": "read",
         "statuses": "write",
     }
+
+
+def test_check_runs_from_actions_do_not_recompute() -> None:
+    """Check runs from this repo's own Actions would re-trigger the gate in a loop."""
+    assert "github.event.check_run.app.slug != 'github-actions'" in _gate_job()["if"]
+
+
+def test_check_run_events_resolve_their_pr() -> None:
+    """A check_run event names its PR; an empty list still falls through to --all-open.
+
+    The check_run operand must come last before `inputs.pr`, so an empty value reaches
+    the `inputs.pr` fallback and the script's `--all-open` branch.
+    """
+    (step,) = [s for s in _gate_job()["steps"] if "PR" in s.get("env", {})]
+    assert step["env"]["PR"] == (
+        "${{ github.event.pull_request.number || github.event.issue.number"
+        " || github.event.check_run.pull_requests[0].number || inputs.pr }}"
+    )
 
 
 def test_review_gate_never_runs_pr_code() -> None:
