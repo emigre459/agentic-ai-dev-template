@@ -81,8 +81,9 @@ signals.
 - **Absent:** the default `[{"type": "check"}, {"type": "review"}]`, where the
   default `check` reads check runs only (no commit statuses) and carries the
   generic `not_reviewed_pattern` `(?i)\b(?:skipped|rate[- ]limited)\b`.
-- **`[]`:** no completion signals: replies alone decide completion, as before
-  #156. (The thread-count verdict fallback still applies; see Amendments.)
+- **`[]`:** no completion signals: replies alone decide completion, and the
+  thread-count verdict fallback is off too: exactly the behavior before #156,
+  completion and verdict alike. (See Amendments.)
 - **Explicit list:** exactly those signals.
 
 Signal types:
@@ -338,9 +339,10 @@ They override the sections above where they differ.
   `checkRuns(last: 5, checkType: ALL)` filtered by check name: about 5 GraphQL
   points, against the gate token's 1,000 points an hour.
 - **No-PR check runs are skipped** by the workflow (above), not swept.
-- **Verdict fallback for every adapter.** The thread-count verdict applies whatever
-  the signals: with `[]`, and for Bugbot, a summary-less reviewed head reads
-  `findings`/N (open bot threads) or `pass`.
+- **Verdict fallback whenever signals are on.** The thread-count verdict applies to
+  every adapter whose `completion_signals` is not `[]`, Bugbot included through the
+  defaults: a summary-less reviewed head reads `findings`/N (open bot threads) or
+  `pass`. `[]` turns it off too, so `[]` reproduces pre-#156 behavior.
 - **Refusal.** `FORBIDDEN` also counts as the `checks: read` refusal. A live probe
   showed a public repo's token reads check runs without `checks: read`; a private
   repo's refusal shape is verified during the downstream rollout.

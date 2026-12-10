@@ -24,8 +24,8 @@ of the review rather than its wording. A ``review`` signal is a submitted review
 review with text; a ``check`` signal is the reviewer's check run on a PR commit
 (``success`` finished, ``failure`` failed, ``skipped`` or a title matching
 ``not_reviewed_pattern`` not reviewed). They are on by default, so a reviewer that
-posts no "finished" reply still finishes; ``[]`` turns the completion signals off
-(the thread-count verdict below still applies to a head a reply window covers). A
+posts no "finished" reply still finishes; ``[]`` turns the completion signals off,
+and the thread-count verdict below with them (the pre-#156 behavior). A
 request's signal window runs to the next request of either kind. When the earliest
 check in it ended failed, not reviewed or neutral, only reviews submitted before
 that check completed can finish the request. A review submitted while a check that
@@ -3210,12 +3210,14 @@ def collect_state(
 
     verdict, count = review_verdict(reviews, head_sha, adapter, windows)
     if (
-        verdict in ("none", "pass")
+        adapter.completion_signals != NO_SIGNALS
+        and verdict in ("none", "pass")
         and count == 0
         and head_reviewed_without_summary(reviews, head_sha, adapter, windows, checks)
     ):
         # The head was reviewed but no summary pattern judges it (the reviewer's
-        # newer layout carries no count): its open threads are the verdict.
+        # newer layout carries no count): its open threads are the verdict. Only
+        # with completion signals on: ``[]`` keeps the pre-#156 verdict.
         verdict, count = thread_verdict(len(findings) + len(unthreaded))
     # A trigger older than the head asked about an earlier commit, so its answer
     # (running, or "no changes") says nothing about this head. A verdict-bearing

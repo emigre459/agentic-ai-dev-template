@@ -305,7 +305,8 @@ An adapter's optional `completion_signals` list says which GitHub records show a
 review request finished when the reviewer posts no "finished" reply. Absent, it
 defaults to a `check` plus a `review`, so a skills update alone unblocks a reviewer
 that stopped replying; `[]` turns the completion signals off, so only the reply
-patterns finish a request (the thread-count verdict fallback applies either way).
+patterns finish a request and the thread-count verdict fallback is off too: `[]`
+reproduces the behavior from before completion signals, completion and verdict alike.
 
 - `{"type": "check"}`: the reviewer's check run, matched by its app (`bot_logins`)
   and `name` (default: the adapter's `check_name`). `sources` is `["check_run"]`

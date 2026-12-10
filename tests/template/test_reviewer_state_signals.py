@@ -1097,6 +1097,29 @@ def test_a_review_in_the_new_format_with_an_open_thread_reads_as_findings(
     assert state["reported_finding_count"] == 1
 
 
+@pytest.mark.parametrize(
+    ("adapter", "verdict", "count"),
+    [(CODERABBIT, "findings", 1), (OFF, "pass", 0)],
+)
+def test_signals_off_also_turns_off_the_thread_count_verdict(
+    monkeypatch: Any, adapter: Any, verdict: str, count: int
+) -> None:
+    """With ``[]`` a summary-less reply-finished head keeps its pre-#156 verdict.
+
+    Signals on, the head's open thread counts; signals off, the verdict stays pass/0.
+    """
+    fake = _gh_fake(
+        comments=[_command(REQUEST), _reply(_FULL_DONE)],
+        reviews=[_head_review()],
+        threads=[_OPEN_THREAD],
+    )
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, adapter)
+    assert state["final_review_outcome"] == "finished"
+    assert state["verdict"] == verdict
+    assert state["reported_finding_count"] == count
+
+
 def test_a_full_request_the_guard_holds_reports_it_is_ambiguous(
     monkeypatch: Any,
 ) -> None:
