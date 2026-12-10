@@ -26,8 +26,8 @@ review with text; a ``check`` signal is the reviewer's check run on a PR commit
 ``not_reviewed_pattern`` not reviewed). They are on by default (``[]`` turns them
 off), so a reviewer that posts no "finished" reply still finishes. A request's signal
 window runs to the next request of either kind. When the earliest check in it ended
-failed or not reviewed, only reviews submitted before that check completed can finish
-the request. A review submitted while a check that started before the window was
+failed, not reviewed or neutral, only reviews submitted before that check completed
+can finish the request. A review submitted while a check that started before the window was
 still running on its commit belongs to that earlier run, not this request. When
 another command's request is still unanswered just before this one, or another
 command's reply is in the window, signals don't decide and the request stays
@@ -2127,10 +2127,11 @@ def signal_outcome(
     the earliest check event anchored in the window decides: the request's own
     check starts within seconds, so a later one (an auto-review on a push) is other
     activity. A check that started in the window answers this request even when it
-    completed after ``end``. When that earliest check ended ``failed`` or
-    ``not_reviewed``, it closes the window to reviews: only one submitted by its
-    completion (its anchor, for a status) can finish the request; a later one is
-    another review's, and the check decides.
+    completed after ``end``. When that earliest check ended ``failed``,
+    ``not_reviewed`` or ``ignored`` (neutral), it closes the window to reviews:
+    only one submitted by its completion (its anchor, for a status) can finish the
+    request; a later one is another review's, and the check decides (an ignored
+    one leaves the request ``pending``).
 
     Parameters
     ----------
@@ -2157,10 +2158,10 @@ def signal_outcome(
         c for c in checks if signals.check is not None and _within(c.anchor, start, end)
     ]
     first = min(anchored, key=lambda c: c.anchor) if anchored else None
-    # A check that ended without reviewing closes the window: a review after it is
-    # other activity (an auto-review on a later push), not this request's.
+    # A check that ended without reviewing (or neutral, ignored) closes the window: a
+    # review after it is other activity (an auto-review on a later push).
     cutoff = None
-    if first is not None and first.outcome in ("failed", "not_reviewed"):
+    if first is not None and first.outcome in ("failed", "not_reviewed", "ignored"):
         cutoff = first.completed_at or first.anchor
     # A run that started before the window and was still going when a review landed
     # (a request just before this one, an auto-review on a push) submitted it.

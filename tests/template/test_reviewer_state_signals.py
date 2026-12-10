@@ -431,6 +431,20 @@ def test_a_check_that_did_not_review_closes_the_window_to_later_reviews(
     assert windows == []
 
 
+def test_a_neutral_check_also_closes_the_window_to_later_reviews() -> None:
+    """A rate-limited run ends neutral and decides nothing.
+
+    A review after it is still another run's (an auto-review on a push), so the
+    request stays pending rather than finishing from it.
+    """
+    comments = [_command(REQUEST)]
+    assert _final(comments, [_LATER_REVIEW], [_check("ignored")]) == "pending"
+    windows = reviewer_state.finished_windows(
+        comments, CODERABBIT, reviews=[_LATER_REVIEW], checks=[_check("ignored")]
+    )
+    assert windows == []
+
+
 def test_a_review_before_a_skipped_check_completes_still_finishes() -> None:
     review = _rabbit(_V2_FINDINGS, submitted="2026-12-01T10:05:00Z")
     result = reviewer_state.signal_outcome(
