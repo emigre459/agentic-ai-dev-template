@@ -1703,6 +1703,134 @@ def incremental_review(
     return IncrementalReview("pending", requested, None)
 
 
+class CheckEvent(NamedTuple):
+    """One check run or commit status of the reviewer, normalized.
+
+    ``anchor`` is the run's start (else completion) or the status's creation time;
+    ``outcome`` is ``finished``, ``failed``, ``not_reviewed``, ``ignored`` or
+    ``running``.
+    """
+
+    sha: str
+    source: str
+    anchor: str
+    completed_at: str | None
+    outcome: str
+
+
+_RUN_OUTCOMES = {
+    "SUCCESS": "finished",
+    "FAILURE": "failed",
+    "TIMED_OUT": "failed",
+    "ACTION_REQUIRED": "failed",
+    "STARTUP_FAILURE": "failed",
+    "SKIPPED": "not_reviewed",
+    "CANCELLED": "not_reviewed",
+    "STALE": "not_reviewed",
+    "NEUTRAL": "ignored",
+}
+
+_STATUS_OUTCOMES = {
+    "SUCCESS": "finished",
+    "PENDING": "running",
+    "EXPECTED": "running",
+    "ERROR": "failed",
+    "FAILURE": "failed",
+}
+
+
+def _nodes(container: Mapping[str, Any] | None, key: str) -> list[Mapping[str, Any]]:
+    """Return ``container[key]``, treating a missing or null value as empty."""
+    return list((container or {}).get(key) or [])
+
+
+def _success_outcome(text: str | None, spec: CheckSignalSpec) -> str:
+    """Return ``not_reviewed`` when a success's text says it skipped, else finished."""
+    return (
+        "not_reviewed" if spec.not_reviewed_pattern.search(text or "") else "finished"
+    )
+
+
+def _run_event(
+    sha: str, run: Mapping[str, Any], spec: CheckSignalSpec
+) -> CheckEvent | None:
+    anchor = run.get("startedAt") or run.get("completedAt")
+    if anchor is None:
+        return None
+    if str(run.get("status") or "").upper() != "COMPLETED":
+        outcome = "running"
+    else:
+        outcome = _RUN_OUTCOMES.get(str(run.get("conclusion") or "").upper(), "ignored")
+        if outcome == "finished":
+            outcome = _success_outcome(run.get("title"), spec)
+    return CheckEvent(sha, "check_run", anchor, run.get("completedAt"), outcome)
+
+
+def _status_event(
+    sha: str, context: Mapping[str, Any], spec: CheckSignalSpec
+) -> CheckEvent | None:
+    anchor = context.get("createdAt")
+    if anchor is None:
+        return None
+    outcome = _STATUS_OUTCOMES.get(str(context.get("state") or "").upper(), "ignored")
+    if outcome == "finished":
+        outcome = _success_outcome(context.get("description"), spec)
+    return CheckEvent(sha, "status", anchor, None, outcome)
+
+
+def check_events(
+    commits: Iterable[Mapping[str, Any]], adapter: ReviewerAdapter
+) -> list[CheckEvent]:
+    """Normalize the reviewer's check runs and statuses on commits into events.
+
+    A check run counts when its suite's app slug (or ``slug[bot]``) is one of the
+    adapter's bot logins and its name is the configured check name. A status counts
+    only when ``status`` is in the spec's sources and its creator is a bot login.
+    Enums compare upper-cased; a null ``checkSuites``, ``status`` or ``nodes`` is
+    empty. Events dedupe by ``(sha, source, anchor)``.
+
+    Parameters
+    ----------
+    commits : Iterable[Mapping[str, Any]]
+        GraphQL ``Commit`` nodes with ``oid``, ``checkSuites`` and ``status``.
+    adapter : ReviewerAdapter
+        Configured reviewer adapter.
+
+    Returns
+    -------
+    list[CheckEvent]
+        The events, empty when the adapter has no check signal.
+    """
+    spec = adapter.completion_signals.check
+    if spec is None:
+        return []
+    events: dict[tuple[str, str, str], CheckEvent] = {}
+    for commit in commits:
+        sha = commit.get("oid") or ""
+        found: list[CheckEvent | None] = []
+        if "check_run" in spec.sources:
+            for suite in _nodes(commit.get("checkSuites"), "nodes"):
+                slug = (suite.get("app") or {}).get("slug")
+                if slug is None or not {slug, f"{slug}[bot]"} & adapter.bot_logins:
+                    continue
+                found.extend(
+                    _run_event(sha, run, spec)
+                    for run in _nodes(suite.get("checkRuns"), "nodes")
+                    if run.get("name") == spec.name
+                )
+        if "status" in spec.sources:
+            found.extend(
+                _status_event(sha, context, spec)
+                for context in _nodes(commit.get("status"), "contexts")
+                if context.get("context") == spec.name
+                and (context.get("creator") or {}).get("login") in adapter.bot_logins
+            )
+        for event in found:
+            if event is not None:
+                events.setdefault((event.sha, event.source, event.anchor), event)
+    return list(events.values())
+
+
 def finished_windows(
     comments: Iterable[Mapping[str, Any]], adapter: ReviewerAdapter
 ) -> list[tuple[str, str]]:
