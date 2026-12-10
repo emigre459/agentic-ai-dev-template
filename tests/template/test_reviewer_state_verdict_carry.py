@@ -349,10 +349,14 @@ def _fake_gh(
         joined = " ".join(args)
         if calls is not None:
             calls.append(joined)
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args and "timelineItems" in joined:
             timeline = {"pageInfo": {"hasPreviousPage": has_previous}, "nodes": events}
             pull = {"baseRefOid": base, "timelineItems": timeline}
             return {"data": {"repository": {"pullRequest": pull}}}
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args:
             commit = {"commit": {"committedDate": "2026-09-30T23:00:00Z"}}
             pull = {
@@ -562,6 +566,8 @@ def test_no_carry_when_the_timeline_payload_is_missing(monkeypatch: Any) -> None
     """A fake that answers every GraphQL call with the threads payload."""
 
     def _gh_json(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args:
             pull = {
                 "headRefOid": H,

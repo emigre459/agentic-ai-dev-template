@@ -17,6 +17,8 @@
 # `main` can use.
 # The job is deliberately NOT named `review-gate`: its check run would share the
 # required context and pass whenever the job succeeds.
+# The gate also reads the reviewer's check runs as completion evidence, never as the
+# required check.
 # Guarded by tests/template/test_review_gate_workflow.py.
 name: review gate
 
@@ -29,6 +31,12 @@ on:
   # A reviewer whose verdict lives only in reviews (no issue comments).
   pull_request_review:
     types: [submitted, dismissed]
+  # The reviewer's check run finishing ends a review that submits no review. One
+  # with no PR attached (a branch push, a fork PR) is skipped: recomputing every
+  # open PR for it costs too much of the token's GraphQL budget, and the schedule
+  # below heals it.
+  check_run:
+    types: [completed]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -44,6 +52,7 @@ permissions:
   contents: read
   pull-requests: read
   issues: read
+  checks: read
   statuses: write
 
 # No `concurrency`: a cancelled run shows as a failed check on the PR (and on the
@@ -54,7 +63,7 @@ permissions:
 jobs:
   compute:
     name: compute review gate status
-    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || (github.event.check_run.app.slug != 'github-actions' && github.event.check_run.pull_requests[0]))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -65,7 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.pull_requests[0].number || inputs.pr }}
           GROUP_SHA: ${{ github.event.merge_group.head_sha }}
         # python3, not `uv run`: the script and reviewer_state.py are stdlib-only,
         # so the gate runs without installing the project (no uv / deps step).

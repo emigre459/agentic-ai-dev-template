@@ -69,6 +69,15 @@
       "rate_limit_wait_pattern": "available in (\\d+) minutes?",
       "rate_limit_default_wait_minutes": 60,
       "rate_limit_notice_marker": "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->",
+      "completion_signals": [
+        {
+          "type": "check",
+          "name": "CodeRabbit",
+          "sources": ["check_run"],
+          "not_reviewed_pattern": "(?i)\\b(?:skipped|rate[- ]limited)\\b"
+        },
+        {"type": "review"}
+      ],
       "local_preflight": {
         "command": ["coderabbit", "usage", "--agent"],
         "state_path": "includedReviews.state",

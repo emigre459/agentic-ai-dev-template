@@ -301,6 +301,25 @@ review. A misspelled key or a negative value fails loudly.
 | `max_local_after_final` | 3 | Local review rounds after it |
 | `local_rounds_per_change_request` | 2 | Local rounds each human change request submitted after the final full review adds to the after-final cap |
 
+An adapter's optional `completion_signals` list says which GitHub records show a
+review request finished when the reviewer posts no "finished" reply. Absent, it
+defaults to a `check` plus a `review`, so a skills update alone unblocks a reviewer
+that stopped replying; `[]` turns the completion signals off, so only the reply
+patterns finish a request and the thread-count verdict fallback is off too: `[]`
+reproduces the behavior from before completion signals, completion and verdict alike.
+
+- `{"type": "check"}`: the reviewer's check run, matched by its app (`bot_logins`)
+  and `name` (default: the adapter's `check_name`). `sources` is `["check_run"]`
+  (default), `["status"]` or both; reading commit statuses requires a
+  `not_reviewed_pattern`, because a status can't say it was skipped.
+  `not_reviewed_pattern` (default `(?i)\b(?:skipped|rate[- ]limited)\b`) marks a
+  finished check whose title or description says it didn't review.
+- `{"type": "review"}`: a submitted reviewer review with text.
+
+A reply that matches a reply pattern still decides first. Reading check runs needs
+`checks: read` on the gate workflow (below); without it only the review signal and
+the replies work.
+
 ### `.github/docs-only-paths.json`: the opt-in docs-only lane
 
 Optional; the template ships none, so by default every PR needs a review. With it on
@@ -565,6 +584,44 @@ you move to a newer tag, recopy `skills-update.yml` from that tag and redo the
 `environment:` block (see "Moving repo-level secrets into the environment") and
 drops the job's own token to `contents: read`, because every write goes through
 the App or PAT token. One recopy picks up both.
+
+The same holds for `.github/workflows/review-gate.yml`, if your repo has a copy: a
+skills update never rewrites it. At the first release after v0.5.1, add `checks:
+read` to its `permissions:`, the `check_run: types: [completed]` trigger, its
+`if:` filter that skips `github-actions` check runs and check runs with no PR, and
+the `github.event.check_run.pull_requests[0].number` operand of `PR:`, or recopy
+the file from that tag. The pieces, copied from the file (the `if:` clause is appended
+to the job's existing condition, and the new `PR:` operand goes between
+`issue.number` and `inputs.pr`):
+
+```yaml
+on:
+  # ... your existing triggers ...
+  # The reviewer's check run finishing ends a review that submits no review. One
+  # with no PR attached (a branch push, a fork PR) is skipped: recomputing every
+  # open PR for it costs too much of the token's GraphQL budget, and the schedule
+  # below heals it.
+  check_run:
+    types: [completed]
+
+permissions:
+  # ... your existing permissions ...
+  checks: read
+
+jobs:
+  compute:
+    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || (github.event.check_run.app.slug != 'github-actions' && github.event.check_run.pull_requests[0]))
+    steps:
+      # ... in the "Post the review-gate status" step's env:
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.pull_requests[0].number || inputs.pr }}
+```
+
+No Actions setting is involved. Without them, the gate can't
+read the reviewer's check run, so only agents (not the gate) see a clean review
+that submitted no review; `reviewer_state.py` reports `check_signal.state:
+"unavailable"` with the fix, and the gate logs it as a warning. A completed check
+run with no PR attached (a branch push, or a fork PR) is skipped, and the 30-minute
+schedule heals it and anything else a run misses.
 
 The second is the drift check, a job in your CI workflow. Name it `skills drift`, so
 it can be a required check. It only reads the repo, so it keeps its token read-only;

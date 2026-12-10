@@ -38,17 +38,52 @@ def test_review_gate_triggers_and_permissions() -> None:
         "pull_request_target",
         "issue_comment",
         "pull_request_review",
+        "check_run",
         "merge_group",
         "workflow_dispatch",
         "schedule",
     }
     assert wf["on"]["issue_comment"] == {"types": ["created", "edited"]}
+    assert wf["on"]["check_run"] == {"types": ["completed"]}
     assert wf["permissions"] == {
         "contents": "read",
         "pull-requests": "read",
         "issues": "read",
+        "checks": "read",
         "statuses": "write",
     }
+
+
+def test_check_runs_from_actions_do_not_recompute() -> None:
+    """Check runs from this repo's own Actions would re-trigger the gate in a loop."""
+    assert "github.event.check_run.app.slug != 'github-actions'" in _gate_job()["if"]
+
+
+def test_check_runs_with_no_pr_are_skipped() -> None:
+    """A check run with no PR (a branch push, a fork PR) must not sweep every open PR.
+
+    Each sweep spends the gate token's GraphQL budget on every open PR; the */30
+    schedule heals whatever such a run would have changed.
+    """
+    assert _gate_job()["if"] == (
+        "(github.event_name != 'issue_comment' || github.event.issue.pull_request)"
+        " && (github.event_name != 'check_run'"
+        " || (github.event.check_run.app.slug != 'github-actions'"
+        " && github.event.check_run.pull_requests[0]))"
+    )
+
+
+def test_check_run_events_resolve_their_pr() -> None:
+    """A check_run event that gets this far names its PR in `pull_requests[0]`.
+
+    The check_run operand comes last before `inputs.pr`, which only a
+    workflow_dispatch run sets.
+    """
+    (step,) = [s for s in _gate_job()["steps"] if "PR" in s.get("env", {})]
+    assert step["env"]["PR"] == (
+        "${{ github.event.pull_request.number || github.event.issue.number"
+        " || github.event.check_run.pull_requests[0].number || inputs.pr }}"
+    )
 
 
 def test_review_gate_never_runs_pr_code() -> None:

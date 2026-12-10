@@ -127,6 +127,36 @@ def test_running_final_review_is_pending() -> None:
     assert gate_status(_state(final_review_outcome="pending"))[0] == "pending"
 
 
+_OVERLAP = "again: another review's signals overlap this request"
+
+
+def test_a_running_final_review_says_it_is_still_running() -> None:
+    _, description = gate_status(_state(final_review_outcome="pending"))
+    assert "still running" in description
+    assert _OVERLAP not in description
+
+
+@pytest.mark.parametrize("local", [False, True], ids=["pr review", "local review"])
+def test_an_ambiguous_final_review_asks_to_post_it_again(local: bool) -> None:
+    """The request stays pending until re-posted; "still running" would mislead."""
+    over = {"final_review_outcome": "pending", "final_review_ambiguous": True}
+    state, description = gate_status(_local(**over) if local else _state(**over))
+    assert state == "pending"
+    assert f"post `@coderabbitai full review` {_OVERLAP}" in description
+    assert "still running" not in description
+    assert len(description) <= review_gate._MAX_DESCRIPTION
+
+
+def test_an_ambiguous_trigger_asks_to_post_it_again() -> None:
+    state, description = gate_status(
+        _state(verdict="none", review_running=True, incremental_review_ambiguous=True)
+    )
+    assert state == "pending"
+    assert f"post `@coderabbitai review` {_OVERLAP}" in description
+    assert "is reviewing" not in description
+    assert len(description) <= review_gate._MAX_DESCRIPTION
+
+
 @pytest.mark.parametrize("final", ["failed", "surprise"])
 def test_failed_or_unknown_final_review_fails(final: str) -> None:
     assert gate_status(_state(final_review_outcome=final))[0] == "failure"
@@ -1361,3 +1391,31 @@ def test_empty_and_dot_lock_keys_are_skipped(tmp_path: Path) -> None:
         ".agents/skills/ok",
         ".claude/skills/ok",
     )
+
+
+# --- The gate warns when it cannot read the reviewer's check runs (#156) ------
+
+_REMEDY = "Add `checks: read` to the permissions of the workflow."
+
+
+def _run_with_check_signal(monkeypatch: Any, signal: Any) -> None:
+    """Run ``post_for_pr`` against a state whose ``check_signal`` is ``signal``."""
+    head = _Head([_state(check_signal=signal)])
+    _run(monkeypatch, head)
+
+
+def test_an_unavailable_check_signal_warns_once_with_the_remedy(
+    monkeypatch: Any, capsys: Any
+) -> None:
+    signal = {"state": "unavailable", "error": "HTTP 403", "remedy": _REMEDY}
+    _run_with_check_signal(monkeypatch, signal)
+    out = capsys.readouterr().out
+    assert out.count(f"::warning::{_REMEDY}") == 1
+
+
+@pytest.mark.parametrize("signal", [{"state": "available"}, {"state": "off"}, None])
+def test_an_available_or_off_check_signal_does_not_warn(
+    monkeypatch: Any, capsys: Any, signal: Any
+) -> None:
+    _run_with_check_signal(monkeypatch, signal)
+    assert "::warning::" not in capsys.readouterr().out

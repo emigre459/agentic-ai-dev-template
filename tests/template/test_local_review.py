@@ -377,6 +377,8 @@ def test_a_reviewer_without_a_local_review_reports_none() -> None:
 
 def _fake_gh(comments: list[dict[str, Any]]) -> Any:
     def _fake(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
         if "graphql" in args:
             return {
                 "data": {
