@@ -395,6 +395,117 @@ def _load_local_review(path: Path, key: str, value: Any) -> LocalReviewSpec | No
     )
 
 
+#: What a reviewer's check run or status says when it ran but did not review.
+DEFAULT_NOT_REVIEWED = r"(?i)\b(?:skipped|rate[- ]limited)\b"
+
+_SIGNAL_SOURCES = frozenset({"check_run", "status"})
+
+
+class CheckSignalSpec(NamedTuple):
+    """A reviewer's check run or commit status, read as a completion signal.
+
+    ``name`` is the check or status context, ``sources`` which GitHub records to
+    read it from, and ``not_reviewed_pattern`` matches the title or description of a
+    run that finished without reviewing (skipped, rate limited).
+    """
+
+    name: str
+    sources: frozenset[str]
+    not_reviewed_pattern: re.Pattern[str]
+
+
+class CompletionSignals(NamedTuple):
+    """The GitHub records that show a reviewer finished, besides its reply comment."""
+
+    check: CheckSignalSpec | None
+    review: bool
+
+
+#: Signals off: only the reviewer's reply comment counts (pre-#156 behavior).
+NO_SIGNALS = CompletionSignals(None, False)
+
+
+def _signals_error(path: Path, key: str, why: str) -> ValueError:
+    return ValueError(f"{path}: reviewers.{key}.completion_signals {why}")
+
+
+def _load_check_signal(
+    path: Path, key: str, entry: Mapping[str, Any], default_name: str
+) -> CheckSignalSpec:
+    unknown = set(entry) - {"type", "name", "sources", "not_reviewed_pattern"}
+    if unknown:
+        raise _signals_error(
+            path, key, f"check entry has unknown keys: {sorted(unknown)}."
+        )
+    name = entry.get("name", default_name)
+    if not (isinstance(name, str) and name):
+        raise _signals_error(path, key, "check name must be a non-empty string.")
+    sources = entry.get("sources", ["check_run"])
+    if (
+        not isinstance(sources, list)
+        or not sources
+        or not all(isinstance(s, str) and s in _SIGNAL_SOURCES for s in sources)
+    ):
+        raise _signals_error(
+            path,
+            key,
+            f"check sources must be a non-empty list drawn from {sorted(_SIGNAL_SOURCES)}.",
+        )
+    pattern = entry.get("not_reviewed_pattern")
+    if pattern is None and "status" in sources:
+        raise _signals_error(
+            path,
+            key,
+            "a check read from `status` needs a not_reviewed_pattern: a status has "
+            "no title to tell skipped from reviewed.",
+        )
+    text = DEFAULT_NOT_REVIEWED if pattern is None else pattern
+    if not (isinstance(text, str) and text):
+        raise _signals_error(
+            path, key, "not_reviewed_pattern must be a non-empty regex."
+        )
+    try:
+        compiled = re.compile(text)
+    except re.error as exc:
+        raise _signals_error(
+            path, key, f"not_reviewed_pattern is not a valid regex: {exc}"
+        ) from exc
+    return CheckSignalSpec(name, frozenset(sources), compiled)
+
+
+def _load_completion_signals(
+    path: Path, key: str, raw: Mapping[str, Any]
+) -> CompletionSignals:
+    """Parse ``completion_signals``: absent is the default, ``[]`` turns it off."""
+    default_check = CheckSignalSpec(
+        raw["check_name"], frozenset({"check_run"}), re.compile(DEFAULT_NOT_REVIEWED)
+    )
+    if "completion_signals" not in raw:
+        return CompletionSignals(default_check, True)
+    entries = raw["completion_signals"]
+    if not isinstance(entries, list):
+        raise _signals_error(path, key, "must be a list of signal objects.")
+    check: CheckSignalSpec | None = None
+    review = False
+    seen: set[str] = set()
+    for entry in entries:
+        kind = entry.get("type") if isinstance(entry, dict) else None
+        if kind not in ("check", "review"):
+            raise _signals_error(
+                path, key, "entries must be objects with type `check` or `review`."
+            )
+        if kind in seen:
+            raise _signals_error(path, key, f"has a duplicate `{kind}` entry.")
+        seen.add(kind)
+        if kind == "check":
+            check = _load_check_signal(path, key, entry, raw["check_name"])
+        else:
+            if set(entry) != {"type"}:
+                raise _signals_error(path, key, "review entry takes no other keys.")
+            review = True
+    return CompletionSignals(check, review)
+
+
 class ReviewerAdapter(NamedTuple):
     """One reviewer's entry from ``.github/pr-reviewer.json``, validated + compiled."""
 
@@ -443,6 +554,8 @@ class ReviewerAdapter(NamedTuple):
     # The absolute file ``notes`` resolved to, set only when the loader was asked to
     # check it (``check_notes=True``): the file the agent opens.
     notes_file: str | None = None
+    # Which GitHub records besides the reply comment show a review finished.
+    completion_signals: CompletionSignals = NO_SIGNALS
 
 
 class RoundCaps(NamedTuple):
@@ -784,6 +897,7 @@ def load_reviewer(
     )
 
     notes = _load_notes(path, chosen, raw.get("notes"))
+    signals = _load_completion_signals(path, chosen, raw)
     return ReviewerAdapter(
         key=chosen,
         display_name=raw["display_name"],
@@ -822,6 +936,7 @@ def load_reviewer(
             if check_notes and notes is not None
             else None
         ),
+        completion_signals=signals,
     )
 
 
