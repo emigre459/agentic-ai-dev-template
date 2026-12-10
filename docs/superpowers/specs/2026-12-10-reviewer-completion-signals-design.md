@@ -209,7 +209,7 @@ call. The script stays stdlib-only (the gate runs it with bare `python3`).
 today has only `contents` / `pull-requests` / `issues: read` and `statuses: write`.
 The template adds `checks: read`. When the check query is refused (a downstream
 workflow copy without the permission), the script **drops the check signal and
-says so**: `collect_state` reports `check_signal: "unavailable"` with the error, and
+says so**: `collect_state` reports `check_signal` as unavailable with the error and a remedy, and
 the gate logs a `::warning::`. It never fails the gate on it, and it catches only
 that refusal, never a blind except. The `review` signal needs no new permission. So
 the skills update alone unblocks a downstream full review with findings. A clean
@@ -236,6 +236,27 @@ Downstream copies of this workflow are not updated by the skills update. Without
 the trigger, a clean review is picked up by the 30-minute cron sweep. Findings
 reviews still re-run the gate on `pull_request_review`. That can land about 10 s
 before the check completes, so the `review` signal is what finishes it promptly.
+
+### Telling downstream repos about the workflow change
+
+A skills update never rewrites `review-gate.yml`, so `checks: read` and the
+`check_run` trigger reach a downstream repo only when someone edits its copy. No
+Actions setting is involved. Per GitHub's workflow syntax docs, a workflow's
+`permissions:` key adjusts the repo or org default, and an org can only restrict
+*write* access, so `checks: read` is granted by the file alone. Three channels say
+so:
+
+- **README:** a recopy note in the review-gate section, modeled on the existing
+  `skills-update.yml` one ("Recopy at the first release after v0.4.1…"). It covers
+  the first release after v0.5.1: add `checks: read` and the `check_run` trigger,
+  with its filter and the PR-number expression, or recopy the file. Without them,
+  clean reviews are seen only by agents, not by the gate.
+- **At runtime:** when the check query is refused, `collect_state` reports
+  `check_signal: {"state": "unavailable", "error": …, "remedy": …}`. The remedy
+  names the workflow file and the missing permission. The gate's `::warning::`
+  prints the same remedy, so the fix shows up where the symptom does.
+- **Release notes:** the PR body carries a "Downstream action" section, and the
+  release summary repeats it.
 
 ### Shipped config and docs
 
