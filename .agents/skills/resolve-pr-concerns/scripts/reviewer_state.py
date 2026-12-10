@@ -19,6 +19,17 @@ Also returns ``final_review_outcome``: the reviewer's one final full review, req
 with the adapter's ``final_review_comment`` once incremental reviews are clean. It is
 judged from the reviewer's reply to that command (``command_reply_marker``), which the
 reviewer edits in place when the review ends -- never from its status check.
+When no reply decides, the adapter's ``completion_signals`` do: GitHub's own records
+of the review rather than its wording. A ``review`` signal is a submitted reviewer
+review with text; a ``check`` signal is the reviewer's check run on a PR commit
+(``success`` finished, ``failure`` failed, ``skipped`` or a title matching
+``not_reviewed_pattern`` not reviewed). They are on by default (``[]`` turns them
+off), so a reviewer that posts no "finished" reply still finishes. A request's signal
+window runs to the next request of either kind. When the earliest check in it ended
+failed or not reviewed, only reviews submitted before that check completed can finish
+the request. When another command's request is still unanswered just before this one,
+or another command's reply is in the window, signals don't decide and the request
+stays pending; re-posting the same command breaks the tie.
 
 Also returns ``rate_limit``: whether the reviewer refused the newest review request
 (trigger or final-review comment) for its rate limit, and when to retry. Such a
@@ -40,6 +51,7 @@ trigger comment (``finished``, ``no_changes``, ``failed``, ``not_completed``,
 (it was posted once the head reached the PR, by ``head_committed_at`` and
 ``head_first_status_at``), and ``review_running`` that it is still running on this
 head, so ``needs_trigger`` stays false instead of stacking a second request.
+Its signals count only reviews and checks on the current head commit.
 
 Also returns ``round_budget``: the PR's incremental review rounds (exact trigger
 comments) counted before and after its first final full review, against the caps in
@@ -53,6 +65,16 @@ verdict of its own inherits the newest reviewed commit's verdict when the review
 replied "no files to review" to a request that covered it (``no_changes``), or when
 the head's own diff is the same patch that commit was reviewed on (``same_patch``)
 -- a rebase or a merge from the base that changed nothing in the PR's own diff.
+
+Also returns ``check_signal``: whether the reviewer's check runs could be read
+(``off`` when the adapter has no check signal, ``available``, or ``unavailable`` with
+the ``error`` and a ``remedy``). One GraphQL query with small page sizes reads them,
+to stay cheap on a workflow token's rate budget. Without ``checks: read`` the check
+signal is dropped (never a failure) and the review signal and replies still decide.
+
+When no summary pattern matches the head's review, ``verdict`` still reads a head
+reviewed through the signals from GitHub data: ``findings`` with the count of open
+reviewer threads plus unthreaded findings, or ``pass`` when there are none.
 """
 
 from __future__ import annotations
