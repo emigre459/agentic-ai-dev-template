@@ -1693,6 +1693,7 @@ def incremental_review(
     adapter: ReviewerAdapter,
     reviews: Iterable[Mapping[str, Any]] = (),
     head_sha: str | None = None,
+    checks: Sequence[CheckEvent] = (),
 ) -> IncrementalReview:
     """Classify the reviewer's answer to the newest trigger comment.
 
@@ -1703,6 +1704,14 @@ def incremental_review(
     ``replied_at`` that review's time). A verdict-less review does not: the reviewer
     posts those to hold thread replies too.
 
+    When no reply or verdict review decides, the adapter's completion signals do
+    (``_request_outcome``, the same decision ``finished_windows`` reads): a
+    submitted review or a finished check in the trigger's window is ``"finished"``
+    (``replied_at`` its time), a failed check ``"failed"``, a skipped or
+    rate-limited one ``"not_completed"``. Another command's unanswered request
+    right before the trigger leaves it ``"pending"``. When ``head_sha`` is given,
+    only reviews and check events on that commit count as signals.
+
     Parameters
     ----------
     comments : Iterable[Mapping[str, Any]]
@@ -1712,7 +1721,11 @@ def incremental_review(
     reviews : Iterable[Mapping[str, Any]]
         PR reviews, to detect a review that landed before its reply moved.
     head_sha : str or None
-        Head commit SHA a landed review must be on; ``None`` skips that check.
+        Head commit SHA a landed review or check must be on; ``None`` skips that
+        check.
+    checks : Sequence[CheckEvent]
+        The reviewer's check events, from ``check_events``, for the ``check``
+        completion signal.
 
     Returns
     -------
@@ -1730,6 +1743,7 @@ def incremental_review(
     )
     if patterns[0] is None:
         return IncrementalReview("not_tracked", None, None)
+    reviews = list(reviews)
     ordered = sorted(comments, key=_created)
     starts = _requests(ordered, adapter.trigger_comment)
     if not starts:
@@ -1745,6 +1759,25 @@ def incremental_review(
         landed = _verdict_review_since(reviews, head_sha, requested, adapter)
         if landed:
             return IncrementalReview("finished", requested, min(landed))
+    if head_sha is not None:
+        reviews = [r for r in reviews if r.get("commit_id") == head_sha]
+        checks = [c for c in checks if c.sha == head_sha]
+    _, signal = _request_outcome(
+        requested,
+        None,
+        _next_start(request_starts(ordered, adapter), requested),
+        ordered,
+        reviews,
+        checks,
+        adapter,
+        final=False,
+    )
+    if signal.outcome == "finished":
+        return IncrementalReview("finished", requested, signal.at)
+    if signal.outcome == "failed":
+        return IncrementalReview("failed", requested, None)
+    if signal.outcome == "not_reviewed":
+        return IncrementalReview("not_completed", requested, None)
     return IncrementalReview("pending", requested, None)
 
 

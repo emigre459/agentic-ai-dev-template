@@ -701,3 +701,87 @@ def test_finished_windows_skip_requests_the_signals_do_not_decide(
         checks=[_check()],
     )
     assert not [w for w in windows if w[0] == start]
+
+
+# --- incremental_review from signals -------------------------------------------
+
+
+def _incremental(
+    comments: Sequence[dict[str, Any]],
+    reviews: Sequence[dict[str, Any]] = (),
+    checks: Sequence[Any] = (),
+    adapter: Any = CODERABBIT,
+) -> Any:
+    return reviewer_state.incremental_review(
+        comments, adapter, reviews=list(reviews), checks=list(checks)
+    )
+
+
+def test_incremental_finishes_from_a_review() -> None:
+    review = _rabbit(_V2_FINDINGS)
+    result = _incremental([_command(REQUEST, _TRIGGER)], [review])
+    assert result.outcome == "finished"
+    assert result.replied_at == review["submitted_at"]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ("finished", "finished"),
+        ("not_reviewed", "not_completed"),
+        ("failed", "failed"),
+    ],
+)
+def test_incremental_decides_from_a_check(outcome: str, expected: str) -> None:
+    result = _incremental([_command(REQUEST, _TRIGGER)], checks=[_check(outcome)])
+    assert result.outcome == expected
+    assert result.replied_at == (DONE if expected == "finished" else None)
+
+
+def test_incremental_reply_beats_a_failed_check() -> None:
+    comments = [_command(REQUEST, _TRIGGER), _reply(_INCREMENTAL_DONE)]
+    assert _incremental(comments, checks=[_check("failed")]).outcome == "finished"
+
+
+def test_incremental_stays_pending_without_a_signal() -> None:
+    assert _incremental([_command(REQUEST, _TRIGGER)]).outcome == "pending"
+    assert _incremental([_command(REQUEST, _TRIGGER)], checks=[_check("running")]) == (
+        reviewer_state.IncrementalReview("pending", REQUEST, None)
+    )
+
+
+def test_incremental_ignores_signals_when_they_are_off() -> None:
+    result = _incremental(
+        [_command(REQUEST, _TRIGGER)], [_rabbit(_V2_FINDINGS)], [_check()], OFF
+    )
+    assert result.outcome == "pending"
+
+
+def test_incremental_is_not_tracked_for_an_adapter_without_patterns() -> None:
+    bugbot = load_reviewer(key="bugbot")
+    comments = [_comment("cursor review", REQUEST, login="a-human")]
+    check = CheckEvent("abc123", "check_run", ANCHOR, DONE, "finished")
+    result = reviewer_state.incremental_review(comments, bugbot, checks=[check])
+    assert result.outcome == "not_tracked"
+
+
+def test_incremental_is_pending_while_a_full_request_right_before_is_unanswered() -> (
+    None
+):
+    comments = [_command(REQUEST), _command("2026-12-01T10:00:04Z", _TRIGGER)]
+    result = _incremental(comments, [_rabbit(_V2_FINDINGS)], [_check()])
+    assert result.outcome == "pending"
+
+
+def test_incremental_ignores_a_check_on_another_head() -> None:
+    result = reviewer_state.incremental_review(
+        [_command(REQUEST, _TRIGGER)], CODERABBIT, head_sha="def456", checks=[_check()]
+    )
+    assert result.outcome == "pending"
+
+
+def test_incremental_counts_a_check_on_the_head() -> None:
+    result = reviewer_state.incremental_review(
+        [_command(REQUEST, _TRIGGER)], CODERABBIT, head_sha="abc123", checks=[_check()]
+    )
+    assert result.outcome == "finished"
