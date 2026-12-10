@@ -8,14 +8,14 @@ Issue: #156. Supersedes #155. Release: minor (v0.6.0).
 the reviewer's wording: a command reply matching `final_review_done_pattern` /
 `incremental_review_*_pattern`, and a verdict from `clean_pattern` /
 `findings_pattern` in the review body. CodeRabbit's v2 review harness broke all
-three on Gridium repos (live since about 2026-12-06):
+three on a downstream consumer's repos (live since about 2026-12-06):
 
 - It posts no "Full review finished" / "Review finished" reply. `final_review_outcome`
   and `incremental_review_outcome` stay `pending` forever, so `review-gate` never
-  passes (gridium-agent#3895, #3862).
+  passes (downstream #3895, #3862).
 - v2 review bodies open with `## Actionable comments` and carry no count. Neither
   verdict pattern matches, so `verdict` reads `none`.
-- A clean v2 full review submits no review at all (gridium-agent#3883). The only
+- A clean v2 full review submits no review at all (downstream #3883). The only
   traces are the `CodeRabbit` check run (title `Finished`, summary `Result: Success -
   Review completed`) and an edit to the summary comment.
 
@@ -272,7 +272,7 @@ so:
 - `README.md` (`.github/pr-reviewer.json` section): document `completion_signals`,
   the default, and `[]`.
 - Module and function docstrings in `reviewer_state.py`.
-- gridium-agent#3895 gets an amendment listing the downstream changes we
+- downstream #3895 gets an amendment listing the downstream changes we
   recommend: `checks: read` (required for clean reviews), the `check_run` trigger,
   and the explicit CodeRabbit signals.
 

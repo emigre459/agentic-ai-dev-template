@@ -26,7 +26,7 @@ green on their own.
 
 - `reviewer_state.py` and `review_gate.py` stay stdlib-only. No new dependency.
 - Tests never reach the network: fixtures and the `_gh_json` fake only. Never copy
-  data from Gridium's private repos into fixtures; use synthetic shapes that mirror
+  data from downstream private repos into fixtures; use synthetic shapes that mirror
   them (bodies such as `## Actionable comments`, the check title `Finished`).
 - Catch narrowly: only `subprocess.CalledProcessError` whose stderr matches
   `Resource not accessible by integration` or `HTTP 403`, and re-raise anything else.
