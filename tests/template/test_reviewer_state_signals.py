@@ -902,9 +902,7 @@ def test_a_review_with_no_earlier_run_in_flight_on_its_commit_still_counts(
     earlier: list[Any],
 ) -> None:
     review = _review_on(H1, "2026-12-01T10:05:00Z")
-    result = reviewer_state.signal_outcome(
-        REQUEST, None, [review], earlier, CODERABBIT
-    )
+    result = reviewer_state.signal_outcome(REQUEST, None, [review], earlier, CODERABBIT)
     assert result == SignalResult("finished", review["submitted_at"])
 
 
