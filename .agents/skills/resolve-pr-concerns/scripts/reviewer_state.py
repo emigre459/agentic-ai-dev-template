@@ -974,8 +974,8 @@ query($owner:String!, $name:String!, $pr:Int!) {
       commits(last: 1) {
         nodes { commit { committedDate } }
       }
-      # The PR's own commits, so a SHA the checks query already covers is not
-      # fetched again as an alias.
+      # The PR's own commits, so a SHA the checks query already covers (its last
+      # _CHECKED_COMMITS of these) is not fetched again as an alias.
       prCommits: commits(last: 100) {
         nodes { commit { oid } }
       }
@@ -2951,16 +2951,24 @@ def _same_patch_carry(repo: str, pr: int, head_sha: str, source: CarrySource) ->
         return False
 
 
-_CHECKS_QUERY_HEAD = """
+# The PR commits the checks query reads on its commits page; an older commit a
+# review or summary names gets its own alias instead.
+_CHECKED_COMMITS = 30
+
+_CHECKS_QUERY_HEAD = (
+    """
 query($owner:String!, $name:String!, $pr:Int!, $checkName:String!) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$pr) {
-      commits(last: 100) { nodes { commit { ...CheckData } } }
+      commits(last: """
+    + str(_CHECKED_COMMITS)
+    + """) { nodes { commit { ...CheckData } } }
     }
 """
+)
 
 # GraphQL cost is ~(1 + commits + suites + runs connections) / 100 points, each
-# counted at its page size: 100 commits x 5 suites x 5 runs plus 50 aliases is ~10
+# counted at its page size: 30 commits x 5 suites x 5 runs plus 50 aliases is ~5
 # points of the gate token's 1,000/hour, so keep these sizes and the filters small.
 _CHECKS_FRAGMENT = """
 fragment CheckData on Commit {
@@ -2994,7 +3002,7 @@ def fetch_check_events(
 ) -> tuple[list[CheckEvent], dict[str, Any]]:
     """Fetch the reviewer's check runs (and statuses) from GitHub as events.
 
-    One GraphQL call reads the PR's last 100 commits plus one ``object(oid:)`` alias
+    One GraphQL call reads the PR's last 30 commits plus one ``object(oid:)`` alias
     per extra SHA (full SHAs only, deduped, at most 50, in the order given -- pass
     the newest first). A token without ``checks: read`` is refused by GitHub; that
     refusal (and only that) degrades to no events and an ``unavailable`` signal, so
@@ -3009,7 +3017,7 @@ def fetch_check_events(
     adapter : ReviewerAdapter
         Configured reviewer adapter.
     extra_shas : Iterable[str]
-        Commits beyond the PR's last 100 that a review or summary names.
+        Commits beyond the PR's last 30 that a review or summary names.
 
     Returns
     -------
@@ -3074,8 +3082,8 @@ def _check_shas(
 ) -> list[str]:
     """Return the commits a bot review or summary names that need their own query.
 
-    Newest review first; ``known`` (the PR's last 100 commits, already queried) are
-    left out so a SHA is never fetched twice.
+    Newest review first; ``known`` (the PR's last ``_CHECKED_COMMITS`` commits,
+    already queried) are left out so a SHA is never fetched twice.
     """
     skip = set(known)
     named: list[str] = []
@@ -3178,10 +3186,10 @@ def collect_state(
         _check_shas(
             reviews,
             adapter,
-            (
+            [
                 ((n or {}).get("commit") or {}).get("oid")
                 for n in (pull.get("prCommits") or {}).get("nodes") or []
-            ),
+            ][-_CHECKED_COMMITS:],
         ),
     )
     final, final_ambiguous = _final_review(comments, raw_reviews, adapter, checks)

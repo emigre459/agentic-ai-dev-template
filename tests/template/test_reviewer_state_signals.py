@@ -1239,17 +1239,42 @@ def test_the_checks_query_keeps_small_page_sizes_and_filters(
 ) -> None:
     """Pin the page sizes, so the query's point cost cannot drift back up.
 
-    The cost is ~(100 + 100 x suites + 100 x suites x runs) requests; a larger
-    ``first:`` can exhaust the gate token's point budget.
+    The cost is ~(30 + 30 x suites + 30 x suites x runs) requests; a larger page
+    can exhaust the gate token's point budget.
     """
     calls: list[str] = []
     monkeypatch.setattr(reviewer_state, "_gh_json", _gh_fake(calls=calls))
     extras = [_sha(i) for i in range(1, 80)]
     reviewer_state.fetch_check_events("octo/example", 7, CODERABBIT, extras)
     (query,) = calls
-    assert "commits(last: 100)" in query
+    assert "commits(last: 30)" in query
     assert "checkSuites(first: 5, filterBy: {checkName: $checkName})" in query
     assert "checkRuns(first: 5, filterBy: {checkName: $checkName})" in query
     assert len(re.findall(r"object\(oid:", query)) == 50
-    # Requests: 1 + 1 + 100 suites + 500 runs, plus 7 per alias; under 15 points.
-    assert (2 + 100 + 500 + 7 * 50) / 100 < 15
+    # Requests: 1 + 1 + 30 suites + 150 runs, plus 7 per alias; about 5 points.
+    assert (2 + 30 + 150 + 7 * 50) / 100 < 6
+
+
+def test_a_pr_commit_older_than_the_checked_window_gets_its_own_alias(
+    monkeypatch: Any,
+) -> None:
+    """Only the last 30 PR commits ride the commits page.
+
+    An older one a review names is fetched by alias; a newer one is not fetched twice.
+    """
+    calls: list[str] = []
+    pr_commits = [_sha(i) for i in range(1, 41)] + [HEAD]
+    reviews = [
+        {**_rabbit(_V2_FINDINGS), "commit_id": _sha(5)},
+        {**_rabbit(_V2_FINDINGS), "commit_id": _sha(35)},
+    ]
+    fake = _gh_fake(
+        comments=[_command(REQUEST)],
+        reviews=reviews,
+        pr_commits=pr_commits,
+        calls=calls,
+    )
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    (query,) = [c for c in calls if "checkSuites" in c]
+    assert re.findall(r'object\(oid: "([0-9a-f]+)"\)', query) == [_sha(5)]
