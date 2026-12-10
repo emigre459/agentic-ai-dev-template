@@ -81,7 +81,8 @@ signals.
 - **Absent:** the default `[{"type": "check"}, {"type": "review"}]`, where the
   default `check` reads check runs only (no commit statuses) and carries the
   generic `not_reviewed_pattern` `(?i)\b(?:skipped|rate[- ]limited)\b`.
-- **`[]`:** no extra signals. This is the pre-#156 behavior.
+- **`[]`:** no completion signals: replies alone decide completion, as before
+  #156. (The thread-count verdict fallback still applies; see Amendments.)
 - **Explicit list:** exactly those signals.
 
 Signal types:
@@ -200,7 +201,7 @@ narration and the count change.
 `collect_state` already reads reviews, issue comments, threads and head statuses.
 Add one GraphQL query that returns, for a set of candidate SHAs, the reviewer
 checks: `checkSuites { app { slug } checkRuns(filterBy: {checkName}) {...} }` and
-`status { contexts {...} }`. Candidate SHAs are the PR's commits (the newest 100),
+`status { contexts {...} }`. Candidate SHAs are the PR's commits (the newest 30; see Amendments),
 plus every bot review's `commit_id`, plus reviewed SHAs parsed from bot summaries.
 These cover commits that a rebase removed from the PR. Batch with aliases, one
 call. The script stays stdlib-only (the gate runs it with bare `python3`).
@@ -228,7 +229,8 @@ The request then reads `pending` and the agent re-requests once.
 - Add a job condition that skips check runs from `github-actions` (the template's
   own CI), so every CI job completing doesn't recompute the gate.
 - Take the PR from `github.event.check_run.pull_requests[0].number`. When it is
-  empty (a fork PR), fall through to `--all-open`, as the cron already does.
+  empty (a fork PR, a branch push), skip the run; the 30-minute cron heals it (see
+  Amendments).
 - Update `tests/template/test_review_gate_workflow.py` to guard the new trigger,
   the filter and the new permission.
 
@@ -296,7 +298,7 @@ Shapes taken from live data:
 - A check from another app with the same name → ignored.
 - The earliest check in the window decides.
 - Every terminal-reply case behaves as before, with and without signals present.
-- `completion_signals: []` reproduces today's behavior.
+- `completion_signals: []` reproduces today's completion decisions.
 - Config validation errors.
 - The incremental path, through the same cases.
 
@@ -312,3 +314,33 @@ split into layers that are each green on their own.
   names, and the exact GraphQL shape, within the stdlib-only constraint.
 - How `review_verdict` reports that its result came from the fallback.
 - Fixture layout and helper reuse in `tests/template/test_reviewer_state*.py`.
+
+## Amendments during the build
+
+Rulings made while implementing, each recorded with its reason in the build ledger.
+They override the sections above where they differ.
+
+- **Cross-command ambiguity.** Signals do not decide a request when the request just
+  before it is of the other kind and still unanswered at this request's start, or
+  when a reply in this request's window matches the other command's patterns. The
+  request stays `pending`, and `collect_state` reports `final_review_ambiguous` /
+  `incremental_review_ambiguous` so the agent and the gate say to re-post the same
+  command, which always breaks the tie.
+- **A check that did not review closes its window.** When the earliest check in a
+  window ended failed, not reviewed or neutral, only reviews submitted by that
+  check's completion count; its outcome decides.
+- **In-flight runs keep their reviews.** A review does not count for a window while
+  a reviewer check on its commit that started before the window was still running.
+- **Incremental reviews are judged on the head.** The trigger's own window counts
+  only reviews and checks on the head commit; the ambiguity guard sees all commits.
+- **Query budget.** The checks query reads the newest 30 PR commits (plus aliases
+  for SHAs reviews or summaries name), `checkSuites(last: 5)` and
+  `checkRuns(last: 5, checkType: ALL)` filtered by check name: about 5 GraphQL
+  points, against the gate token's 1,000 points an hour.
+- **No-PR check runs are skipped** by the workflow (above), not swept.
+- **Verdict fallback for every adapter.** The thread-count verdict applies whatever
+  the signals: with `[]`, and for Bugbot, a summary-less reviewed head reads
+  `findings`/N (open bot threads) or `pass`.
+- **Refusal.** `FORBIDDEN` also counts as the `checks: read` refusal. A live probe
+  showed a public repo's token reads check runs without `checks: read`; a private
+  repo's refusal shape is verified during the downstream rollout.
