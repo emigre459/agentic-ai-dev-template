@@ -1182,21 +1182,17 @@ def _replies_between(
     ]
 
 
-def _classify(
+def _final_reply_outcome(
     start: str,
     end: str | None,
     comments: Sequence[Mapping[str, Any]],
     reviews: Sequence[Mapping[str, Any]],
     adapter: ReviewerAdapter,
-    signal_end: str | None,
-    checks: Sequence[CheckEvent],
 ) -> str:
     """Classify one full-review request from the replies before the next request.
 
-    A reply that decides (done, failed, a partial reply with its review) decides as
-    it always has. Otherwise -- no reply, a non-terminal one, or a partial one with
-    no review -- the adapter's completion signals in ``[start, signal_end)`` do,
-    unless the reply says the request was refused for the rate limit (it never ran).
+    Returns ``finished``, ``failed``, ``refused`` (refused for the rate limit: it
+    never ran) or ``pending`` (no reply decides it).
     """
     done = adapter.final_review_done_pattern
     failed = adapter.final_review_failed_pattern
@@ -1237,10 +1233,34 @@ def _classify(
                 return "finished"
     if any(failed.search(b) for b in bodies):
         return "failed"
-    if refused:
+    return "refused" if refused else "pending"
+
+
+def _classify(
+    start: str,
+    end: str | None,
+    signal_end: str | None,
+    comments: Sequence[Mapping[str, Any]],
+    reviews: Sequence[Mapping[str, Any]],
+    checks: Sequence[CheckEvent],
+    adapter: ReviewerAdapter,
+) -> str:
+    """Classify one full-review request: its replies first, then its signals.
+
+    A reply that decides (done, failed, a partial reply with its review) decides as
+    it always has, and a request refused for the rate limit stays ``pending``.
+    Otherwise -- no reply, a non-terminal one, or a partial one with no review --
+    the completion signals in ``[start, signal_end)`` do (``_request_outcome``),
+    a check that did not review reading ``failed``.
+    """
+    reply, signal = _request_outcome(
+        start, end, signal_end, comments, reviews, checks, adapter, final=True
+    )
+    if reply == "refused":
         return "pending"
-    signal = signal_outcome(start, signal_end, reviews, checks, adapter).outcome
-    return "failed" if signal == "not_reviewed" else signal
+    if reply != "pending":
+        return reply
+    return "failed" if signal.outcome == "not_reviewed" else signal.outcome
 
 
 def final_review_outcome(
@@ -1277,11 +1297,11 @@ def final_review_outcome(
         _classify(
             start,
             end,
+            _next_start(every_start, start),
             ordered,
             review_list,
-            adapter,
-            _next_start(every_start, start),
             checks,
+            adapter,
         )
         for start, end in zip(starts, [*starts[1:], None])
     ]
@@ -1867,6 +1887,20 @@ class SignalResult(NamedTuple):
     at: str | None
 
 
+def _request_list(
+    comments: Sequence[Mapping[str, Any]], adapter: ReviewerAdapter
+) -> list[tuple[str, bool]]:
+    """Return ``(created_at, is_final)`` for every review request, oldest first."""
+    kinds = {adapter.trigger_comment: False}
+    if adapter.final_review_comment is not None:
+        kinds[adapter.final_review_comment] = True
+    return sorted(
+        (_created(c), kinds[body])
+        for c in comments
+        if (body := (c.get("body") or "").strip()) in kinds
+    )
+
+
 def request_starts(
     comments: Sequence[Mapping[str, Any]], adapter: ReviewerAdapter
 ) -> list[str]:
@@ -1875,10 +1909,7 @@ def request_starts(
     A request is a comment that is exactly the adapter's ``trigger_comment`` or its
     ``final_review_comment``. Each one ends the signal window of the one before.
     """
-    commands = {adapter.trigger_comment, adapter.final_review_comment} - {None}
-    return sorted(
-        _created(c) for c in comments if (c.get("body") or "").strip() in commands
-    )
+    return [start for start, _ in _request_list(comments, adapter)]
 
 
 def _next_start(starts: Sequence[str], start: str) -> str | None:
@@ -1952,6 +1983,136 @@ def signal_outcome(
     return SignalResult("pending", None)
 
 
+def _reply_patterns(
+    adapter: ReviewerAdapter, *, final: bool
+) -> tuple[tuple[str, re.Pattern[str] | None], ...]:
+    """Return one path's ``(outcome, reply pattern)`` pairs, in deciding order."""
+    if final:
+        return (
+            ("finished", adapter.final_review_done_pattern),
+            ("failed", adapter.final_review_failed_pattern),
+            ("not_completed", adapter.final_review_partial_pattern),
+        )
+    return (
+        ("finished", adapter.incremental_review_done_pattern),
+        ("no_changes", adapter.incremental_review_no_changes_pattern),
+        ("failed", adapter.incremental_review_failed_pattern),
+        ("not_completed", adapter.incremental_review_partial_pattern),
+    )
+
+
+def _reply_outcome(
+    start: str,
+    end: str | None,
+    comments: Sequence[Mapping[str, Any]],
+    reviews: Sequence[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    *,
+    final: bool,
+) -> str:
+    """Return what one request's replies in ``[start, end)`` decide on their own.
+
+    A full-review request as ``_final_reply_outcome`` reads it; a trigger by the
+    first incremental reply pattern any reply matches. ``pending`` when none does.
+    """
+    if final:
+        return _final_reply_outcome(start, end, comments, reviews, adapter)
+    replies = _replies_between(start, end, comments, adapter)
+    for outcome, pattern in _reply_patterns(adapter, final=False):
+        if pattern is not None and any(
+            pattern.search(r.get("body") or "") for r in replies
+        ):
+            return outcome
+    return "pending"
+
+
+def _signals_ambiguous(
+    start: str,
+    comments: Sequence[Mapping[str, Any]],
+    reviews: Sequence[Mapping[str, Any]],
+    checks: Sequence[CheckEvent],
+    adapter: ReviewerAdapter,
+    *,
+    final: bool,
+) -> bool:
+    """Return whether another command may own the signals in this request's window.
+
+    Two cases, either making the request stay ``pending`` rather than credit
+    another command's review to it:
+
+    - the request just before it is of the other kind and nothing answers it yet:
+      no reply of its own decides it, and no signal in ``[its start, start)``
+      does. Its review may still be landing in this window. A same-kind request
+      before it never counts, so re-posting the same command breaks the tie.
+    - a reply in this request's signal window matches the other path's reply
+      patterns: another command is answering inside the window.
+
+    Parameters
+    ----------
+    start : str
+        The request comment's creation time.
+    comments : Sequence[Mapping[str, Any]]
+        PR issue comments.
+    reviews : Sequence[Mapping[str, Any]]
+        PR reviews as returned by the GitHub API.
+    checks : Sequence[CheckEvent]
+        The reviewer's check events, from ``check_events``.
+    adapter : ReviewerAdapter
+        Configured reviewer adapter.
+    final : bool
+        Whether the request is a full-review request (else a trigger).
+
+    Returns
+    -------
+    bool
+        ``True`` when the window's signals can't be attributed to this request.
+    """
+    requests = _request_list(comments, adapter)
+    signal_end = _next_start([t for t, _ in requests], start)
+    other = [p for _, p in _reply_patterns(adapter, final=not final) if p is not None]
+    for reply in _replies_between(start, signal_end, comments, adapter):
+        if any(p.search(reply.get("body") or "") for p in other):
+            return True
+    earlier = [(t, kind) for t, kind in requests if t < start]
+    if not earlier or earlier[-1][1] == final:
+        return False
+    before, before_final = earlier[-1]
+    same_kind = [t for t, kind in requests if kind == before_final and t > before]
+    before_end = same_kind[0] if same_kind else None
+    answered = _reply_outcome(
+        before, before_end, comments, reviews, adapter, final=before_final
+    )
+    if answered != "pending":
+        return False
+    return signal_outcome(before, start, reviews, checks, adapter).outcome == "pending"
+
+
+def _request_outcome(
+    start: str,
+    end: str | None,
+    signal_end: str | None,
+    comments: Sequence[Mapping[str, Any]],
+    reviews: Sequence[Mapping[str, Any]],
+    checks: Sequence[CheckEvent],
+    adapter: ReviewerAdapter,
+    *,
+    final: bool,
+) -> tuple[str, SignalResult]:
+    """Return one request's reply outcome and what its signals decide.
+
+    The signals decide only when no reply does (``_reply_outcome`` is
+    ``pending``) and ``_signals_ambiguous`` is false; otherwise the signal result
+    is ``pending``. ``_classify`` and ``finished_windows`` both read this, so a
+    signal window exists exactly when a request finished from its signals.
+    """
+    reply = _reply_outcome(start, end, comments, reviews, adapter, final=final)
+    if reply != "pending" or _signals_ambiguous(
+        start, comments, reviews, checks, adapter, final=final
+    ):
+        return reply, SignalResult("pending", None)
+    return reply, signal_outcome(start, signal_end, reviews, checks, adapter)
+
+
 def finished_windows(
     comments: Iterable[Mapping[str, Any]],
     adapter: ReviewerAdapter,
@@ -1966,9 +2127,9 @@ def finished_windows(
     ends at the next request of either kind: a late edit to one request's reply must
     not vouch for reviews posted while a later request ran (and maybe failed).
 
-    A request with no done reply that the completion signals finished
-    (``signal_outcome``) gets ``(request, completion time)`` instead, capped at the
-    next request of either kind.
+    A request no reply decides, that the completion signals finished with no other
+    command in the way (``_request_outcome``), gets ``(request, completion time)``
+    instead, capped at the next request of either kind.
 
     Parameters
     ----------
@@ -2013,7 +2174,16 @@ def finished_windows(
             if replied:
                 continue
             signal_end = _next_start(any_start, start)
-            signal = signal_outcome(start, signal_end, reviews, checks, adapter)
+            _, signal = _request_outcome(
+                start,
+                end,
+                signal_end,
+                ordered,
+                reviews,
+                checks,
+                adapter,
+                final=command == adapter.final_review_comment,
+            )
             if signal.outcome == "finished" and signal.at is not None:
                 capped = signal.at if signal_end is None else min(signal.at, signal_end)
                 windows.append((start, capped))

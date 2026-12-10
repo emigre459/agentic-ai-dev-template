@@ -583,3 +583,88 @@ def test_finished_windows_without_signals_are_reply_only() -> None:
         [_command(REQUEST)], OFF, reviews=[_rabbit(_V2_FINDINGS)], checks=[_check()]
     )
     assert windows == []
+
+
+# --- Another command's review in the window: the signals don't decide ---------
+
+_INCREMENTAL_DONE = _REPLY + (
+    "<details>\n<summary>✅ Action performed</summary>\n\nReview finished.\n\n"
+    "> Note: CodeRabbit is an incremental review system and does not re-review "
+    "already reviewed commits.\n\n</details>"
+)
+_TRIGGER = "@coderabbitai review"
+
+
+def _interleaved() -> list[dict[str, Any]]:
+    """Return a trigger, then a full request 4 s later, both answering in its window."""
+    return [
+        _command(REQUEST, _TRIGGER),
+        _command("2026-12-01T10:00:04Z"),
+        _comment(_INCREMENTAL_DONE, "2026-12-01T10:00:08Z", "2026-12-01T10:03:00Z"),
+        _comment(_IN_PROGRESS, "2026-12-01T10:00:12Z"),
+    ]
+
+
+def test_an_interleaved_incremental_reply_keeps_a_finished_check_pending() -> None:
+    assert _final(_interleaved(), checks=[_check()]) == "pending"
+
+
+def test_reposting_the_full_review_breaks_the_tie() -> None:
+    retry = "2026-12-01T10:20:00Z"
+    comments = [*_interleaved(), _command(retry)]
+    own = _check(anchor="2026-12-01T10:20:15Z", completed="2026-12-01T10:26:00Z")
+    assert _final(comments, checks=[_check(), own]) == "finished"
+
+
+def test_an_unanswered_trigger_before_the_request_makes_it_ambiguous() -> None:
+    comments = [_command(REQUEST, _TRIGGER), _command("2026-12-01T10:00:04Z")]
+    assert _final(comments, checks=[_check()]) == "pending"
+
+
+def test_a_dead_trigger_does_not_spiral_past_a_second_full_request() -> None:
+    second = "2026-12-01T10:10:00Z"
+    comments = [
+        _command(REQUEST, _TRIGGER),
+        _command("2026-12-01T10:01:00Z"),
+        _command(second),
+    ]
+    own = _check(anchor="2026-12-01T10:10:20Z", completed="2026-12-01T10:16:00Z")
+    assert _final(comments, checks=[own]) == "finished"
+
+
+def test_an_answered_trigger_before_the_request_does_not_block_it() -> None:
+    comments = [
+        _command(REQUEST, _TRIGGER),
+        _comment(_INCREMENTAL_DONE, "2026-12-01T10:00:08Z", "2026-12-01T10:03:00Z"),
+        _command("2026-12-01T10:05:00Z"),
+    ]
+    own = _check(anchor="2026-12-01T10:05:20Z", completed="2026-12-01T10:12:00Z")
+    assert _final(comments, checks=[own]) == "finished"
+
+
+def test_a_trigger_answered_by_its_own_signal_does_not_block_the_request() -> None:
+    comments = [_command(REQUEST, _TRIGGER), _command("2026-12-01T10:05:00Z")]
+    trigger_check = _check(completed="2026-12-01T10:04:00Z")
+    own = _check(anchor="2026-12-01T10:05:20Z", completed="2026-12-01T10:12:00Z")
+    assert _final(comments, checks=[trigger_check, own]) == "finished"
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        pytest.param([_command(REQUEST), _reply(_RATE_LIMITED_FULL)], id="refused"),
+        pytest.param([_command(REQUEST), _reply(_FULL_FAILED)], id="failed reply"),
+        pytest.param(_interleaved()[1:], id="ambiguous"),
+    ],
+)
+def test_finished_windows_skip_requests_the_signals_do_not_decide(
+    comments: list[dict[str, Any]],
+) -> None:
+    start = comments[0]["created_at"]
+    windows = reviewer_state.finished_windows(
+        comments,
+        CODERABBIT,
+        reviews=[_rabbit(_V2_FINDINGS)],
+        checks=[_check()],
+    )
+    assert not [w for w in windows if w[0] == start]
