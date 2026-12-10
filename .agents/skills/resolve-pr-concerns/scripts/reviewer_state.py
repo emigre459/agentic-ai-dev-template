@@ -1940,7 +1940,10 @@ def signal_outcome(
     the earliest check event anchored in the window decides: the request's own
     check starts within seconds, so a later one (an auto-review on a push) is other
     activity. A check that started in the window answers this request even when it
-    completed after ``end``.
+    completed after ``end``. When that earliest check ended ``failed`` or
+    ``not_reviewed``, it closes the window to reviews: only one submitted by its
+    completion (its anchor, for a status) can finish the request; a later one is
+    another review's, and the check decides.
 
     Parameters
     ----------
@@ -1963,23 +1966,29 @@ def signal_outcome(
         ``pending`` (a running or ignored check, or no signal yet).
     """
     signals = adapter.completion_signals
+    anchored = [
+        c for c in checks if signals.check is not None and _within(c.anchor, start, end)
+    ]
+    first = min(anchored, key=lambda c: c.anchor) if anchored else None
+    # A check that ended without reviewing closes the window: a review after it is
+    # other activity (an auto-review on a later push), not this request's.
+    cutoff = None
+    if first is not None and first.outcome in ("failed", "not_reviewed"):
+        cutoff = first.completed_at or first.anchor
     if signals.review:
         landed = [
-            r.get("submitted_at") or ""
+            submitted
             for r in reviews
             if ((r.get("user") or {}).get("login")) in adapter.bot_logins
             and _live(r)
-            and _within(r.get("submitted_at") or "", start, end)
+            and _within(submitted := r.get("submitted_at") or "", start, end)
+            and (cutoff is None or submitted <= cutoff)
             and _HTML_COMMENT.sub("", r.get("body") or "").strip()
         ]
         if landed:
             return SignalResult("finished", min(landed))
-    if signals.check is not None:
-        anchored = [c for c in checks if _within(c.anchor, start, end)]
-        if anchored:
-            first = min(anchored, key=lambda c: c.anchor)
-            if first.outcome in ("finished", "failed", "not_reviewed"):
-                return SignalResult(first.outcome, first.completed_at or first.anchor)
+    if first is not None and first.outcome in ("finished", "failed", "not_reviewed"):
+        return SignalResult(first.outcome, first.completed_at or first.anchor)
     return SignalResult("pending", None)
 
 

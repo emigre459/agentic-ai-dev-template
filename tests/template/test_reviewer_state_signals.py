@@ -1,4 +1,10 @@
-"""Tests for parsing ``completion_signals`` out of the reviewer adapter config."""
+"""Tests for the reviewer's completion signals (#156).
+
+Covers parsing ``completion_signals`` from the adapter config, normalizing check
+runs and statuses into ``CheckEvent``s, deciding a request's window from them
+(``signal_outcome`` and the ambiguity guard), and wiring that into
+``final_review_outcome`` and ``finished_windows``.
+"""
 
 from __future__ import annotations
 
@@ -396,8 +402,35 @@ def test_no_signals_is_pending() -> None:
     )
 
 
-def test_a_review_finish_beats_the_check() -> None:
+@pytest.mark.parametrize("outcome", ["running", "ignored"])
+def test_a_review_finish_beats_an_undecided_check(outcome: str) -> None:
     review = _rabbit(_V2_FINDINGS)
+    result = reviewer_state.signal_outcome(
+        REQUEST, None, [review], [_check(outcome)], CODERABBIT
+    )
+    assert result == SignalResult("finished", review["submitted_at"])
+
+
+# An auto-review on a later push, long after the request's own check said no.
+_LATER_REVIEW = _rabbit(
+    "**Actionable comments posted: 2**", submitted="2026-12-01T11:30:00Z"
+)
+
+
+@pytest.mark.parametrize("outcome", ["not_reviewed", "failed"])
+def test_a_check_that_did_not_review_closes_the_window_to_later_reviews(
+    outcome: str,
+) -> None:
+    comments = [_command(REQUEST)]
+    assert _final(comments, [_LATER_REVIEW], [_check(outcome)]) == "failed"
+    windows = reviewer_state.finished_windows(
+        comments, CODERABBIT, reviews=[_LATER_REVIEW], checks=[_check(outcome)]
+    )
+    assert windows == []
+
+
+def test_a_review_before_a_skipped_check_completes_still_finishes() -> None:
+    review = _rabbit(_V2_FINDINGS, submitted="2026-12-01T10:05:00Z")
     result = reviewer_state.signal_outcome(
         REQUEST, None, [review], [_check("not_reviewed")], CODERABBIT
     )
