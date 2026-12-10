@@ -31,7 +31,10 @@ on:
   # A reviewer whose verdict lives only in reviews (no issue comments).
   pull_request_review:
     types: [submitted, dismissed]
-  # The reviewer's check run finishing ends a review that submits no review.
+  # The reviewer's check run finishing ends a review that submits no review. One
+  # with no PR attached (a branch push, a fork PR) is skipped: recomputing every
+  # open PR for it costs too much of the token's GraphQL budget, and the schedule
+  # below heals it.
   check_run:
     types: [completed]
   merge_group:
@@ -60,7 +63,7 @@ permissions:
 jobs:
   compute:
     name: compute review gate status
-    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || github.event.check_run.app.slug != 'github-actions')
+    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || (github.event.check_run.app.slug != 'github-actions' && github.event.check_run.pull_requests[0]))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

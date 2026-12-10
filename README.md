@@ -586,16 +586,19 @@ the App or PAT token. One recopy picks up both.
 The same holds for `.github/workflows/review-gate.yml`, if your repo has a copy: a
 skills update never rewrites it. At the first release after v0.5.1, add `checks:
 read` to its `permissions:`, the `check_run: types: [completed]` trigger, its
-`if:` filter that skips `github-actions` check runs, and the
-`github.event.check_run.pull_requests[0].number` operand of `PR:`, or recopy the
-file from that tag. The pieces, copied from the file (the `if:` clause is appended
+`if:` filter that skips `github-actions` check runs and check runs with no PR, and
+the `github.event.check_run.pull_requests[0].number` operand of `PR:`, or recopy
+the file from that tag. The pieces, copied from the file (the `if:` clause is appended
 to the job's existing condition, and the new `PR:` operand goes between
 `issue.number` and `inputs.pr`):
 
 ```yaml
 on:
   # ... your existing triggers ...
-  # The reviewer's check run finishing ends a review that submits no review.
+  # The reviewer's check run finishing ends a review that submits no review. One
+  # with no PR attached (a branch push, a fork PR) is skipped: recomputing every
+  # open PR for it costs too much of the token's GraphQL budget, and the schedule
+  # below heals it.
   check_run:
     types: [completed]
 
@@ -605,7 +608,7 @@ permissions:
 
 jobs:
   compute:
-    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || github.event.check_run.app.slug != 'github-actions')
+    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || (github.event.check_run.app.slug != 'github-actions' && github.event.check_run.pull_requests[0]))
     steps:
       # ... in the "Post the review-gate status" step's env:
           PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.pull_requests[0].number || inputs.pr }}
@@ -615,8 +618,8 @@ No Actions setting is involved. Without them, the gate can't
 read the reviewer's check run, so only agents (not the gate) see a clean review
 that submitted no review; `reviewer_state.py` reports `check_signal.state:
 "unavailable"` with the fix, and the gate logs it as a warning. A completed check
-run with no PR attached (a branch push, or a fork PR) makes the gate recompute
-every open PR, and the 30-minute schedule heals anything a run misses.
+run with no PR attached (a branch push, or a fork PR) is skipped, and the 30-minute
+schedule heals it and anything else a run misses.
 
 The second is the drift check, a job in your CI workflow. Name it `skills drift`, so
 it can be a required check. It only reads the repo, so it keeps its token read-only;
