@@ -1343,23 +1343,25 @@ def _classify(
     reviews: Sequence[Mapping[str, Any]],
     checks: Sequence[CheckEvent],
     adapter: ReviewerAdapter,
-) -> str:
+) -> tuple[str, bool]:
     """Classify one full-review request: its replies first, then its signals.
 
     A reply that decides (done, failed, a partial reply with its review) decides as
     it always has, and a request refused for the rate limit stays ``pending``.
     Otherwise -- no reply, a non-terminal one, or a partial one with no review --
     the completion signals in ``[start, signal_end)`` do (``_request_outcome``),
-    a check that did not review reading ``failed``.
+    a check that did not review reading ``failed``. Also returns whether the
+    ambiguity guard is what kept it pending (``RequestOutcome.ambiguous``).
     """
-    reply, signal = _request_outcome(
+    reply, signal, ambiguous = _request_outcome(
         start, end, signal_end, comments, reviews, checks, adapter, final=True
     )
     if reply == "refused":
-        return "pending"
+        return "pending", False
     if reply != "pending":
-        return reply
-    return "failed" if signal.outcome == "not_reviewed" else signal.outcome
+        return reply, False
+    outcome = "failed" if signal.outcome == "not_reviewed" else signal.outcome
+    return outcome, ambiguous
 
 
 def final_review_outcome(
@@ -1379,8 +1381,22 @@ def final_review_outcome(
     either kind. Not tied to the head SHA: fixes after the full review are
     re-checked incrementally, through ``review_verdict``.
     """
+    return _final_review(comments, reviews, adapter, checks)[0]
+
+
+def _final_review(
+    comments: Iterable[Mapping[str, Any]],
+    reviews: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    checks: Sequence[CheckEvent],
+) -> tuple[str, bool]:
+    """Return ``final_review_outcome`` and whether the ambiguity guard holds it.
+
+    The flag is true only when the outcome is the newest request's ``pending`` and
+    ``_signals_ambiguous`` is what kept that request from deciding.
+    """
     if adapter.final_review_comment is None:
-        return "not_required"
+        return "not_required", False
     ordered = sorted(comments, key=lambda c: c.get("created_at") or "")
     review_list = list(reviews)
     commands = [
@@ -1389,7 +1405,7 @@ def final_review_outcome(
         if (c.get("body") or "").strip() == adapter.final_review_comment
     ]
     if not commands:
-        return "not_requested"
+        return "not_requested", False
     starts = [c.get("created_at") or "" for c in commands]
     every_start = request_starts(ordered, adapter)
     outcomes = [
@@ -1404,7 +1420,9 @@ def final_review_outcome(
         )
         for start, end in zip(starts, [*starts[1:], None])
     ]
-    return "finished" if "finished" in outcomes else outcomes[-1]
+    if any(outcome == "finished" for outcome, _ in outcomes):
+        return "finished", False
+    return outcomes[-1]
 
 
 def _created(comment: Mapping[str, Any]) -> str:
@@ -1835,6 +1853,21 @@ def incremental_review(
         answer yet), or ``"finished"`` / ``"no_changes"`` / ``"failed"`` /
         ``"not_completed"``; with the request and reply times.
     """
+    return _incremental_review(comments, adapter, reviews, head_sha, checks)[0]
+
+
+def _incremental_review(
+    comments: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    reviews: Iterable[Mapping[str, Any]],
+    head_sha: str | None,
+    checks: Sequence[CheckEvent],
+) -> tuple[IncrementalReview, bool]:
+    """Return ``incremental_review`` and whether the ambiguity guard holds it.
+
+    The flag is true only for a ``pending`` outcome that ``_signals_ambiguous``
+    kept the trigger's signals from deciding.
+    """
     patterns = (
         adapter.incremental_review_done_pattern,
         adapter.incremental_review_no_changes_pattern,
@@ -1842,24 +1875,24 @@ def incremental_review(
         adapter.incremental_review_partial_pattern,
     )
     if patterns[0] is None:
-        return IncrementalReview("not_tracked", None, None)
+        return IncrementalReview("not_tracked", None, None), False
     reviews = list(reviews)
     ordered = sorted(comments, key=_created)
     starts = _requests(ordered, adapter.trigger_comment)
     if not starts:
-        return IncrementalReview("not_requested", None, None)
+        return IncrementalReview("not_requested", None, None), False
     requested = starts[-1]
     replies = _replies_between(requested, None, ordered, adapter)
     outcomes = ("finished", "no_changes", "failed", "not_completed")
     for outcome, pattern in zip(outcomes, patterns):
         for reply in replies:
             if pattern is not None and pattern.search(reply.get("body") or ""):
-                return IncrementalReview(outcome, requested, _created(reply))
+                return IncrementalReview(outcome, requested, _created(reply)), False
     if head_sha is not None:
         landed = _verdict_review_since(reviews, head_sha, requested, adapter)
         if landed:
-            return IncrementalReview("finished", requested, min(landed))
-    _, signal = _request_outcome(
+            return IncrementalReview("finished", requested, min(landed)), False
+    decided = _request_outcome(
         requested,
         None,
         _next_start(request_starts(ordered, adapter), requested),
@@ -1877,13 +1910,14 @@ def incremental_review(
             None if head_sha is None else [c for c in checks if c.sha == head_sha]
         ),
     )
+    signal = decided.signal
     if signal.outcome == "finished":
-        return IncrementalReview("finished", requested, signal.at)
+        return IncrementalReview("finished", requested, signal.at), False
     if signal.outcome == "failed":
-        return IncrementalReview("failed", requested, None)
+        return IncrementalReview("failed", requested, None), False
     if signal.outcome == "not_reviewed":
-        return IncrementalReview("not_completed", requested, None)
-    return IncrementalReview("pending", requested, None)
+        return IncrementalReview("not_completed", requested, None), False
+    return IncrementalReview("pending", requested, None), decided.ambiguous
 
 
 class CheckEvent(NamedTuple):
@@ -2256,6 +2290,18 @@ def _signals_ambiguous(
     return signal_outcome(before, start, reviews, checks, adapter).outcome == "pending"
 
 
+class RequestOutcome(NamedTuple):
+    """One request's reply outcome, its signal result, and whether the guard held it.
+
+    ``ambiguous`` is true exactly when no reply decided and ``_signals_ambiguous``
+    kept the signals from deciding: the request stays pending until re-posted.
+    """
+
+    reply: str
+    signal: SignalResult
+    ambiguous: bool
+
+
 def _request_outcome(
     start: str,
     end: str | None,
@@ -2268,29 +2314,30 @@ def _request_outcome(
     final: bool,
     own_reviews: Sequence[Mapping[str, Any]] | None = None,
     own_checks: Sequence[CheckEvent] | None = None,
-) -> tuple[str, SignalResult]:
+) -> RequestOutcome:
     """Return one request's reply outcome and what its signals decide.
 
     The signals decide only when no reply does (``_reply_outcome`` is
     ``pending``) and ``_signals_ambiguous`` is false; otherwise the signal result
-    is ``pending``. ``_classify``, ``incremental_review`` and ``finished_windows``
+    is ``pending``, with ``ambiguous`` set when the guard is what held it. ``_classify``, ``incremental_review`` and ``finished_windows``
     all read this, so a signal window exists exactly when a request finished from
     its signals. The guard always reads every review and check (another request's
     answer may be on another commit); ``own_reviews`` / ``own_checks``, when given,
     narrow only the signals that decide this request's own window.
     """
     reply = _reply_outcome(start, end, comments, reviews, adapter, final=final)
-    if reply != "pending" or _signals_ambiguous(
-        start, comments, reviews, checks, adapter, final=final
-    ):
-        return reply, SignalResult("pending", None)
-    return reply, signal_outcome(
+    if reply != "pending":
+        return RequestOutcome(reply, SignalResult("pending", None), False)
+    if _signals_ambiguous(start, comments, reviews, checks, adapter, final=final):
+        return RequestOutcome(reply, SignalResult("pending", None), True)
+    signal = signal_outcome(
         start,
         signal_end,
         reviews if own_reviews is None else own_reviews,
         checks if own_checks is None else own_checks,
         adapter,
     )
+    return RequestOutcome(reply, signal, False)
 
 
 def finished_windows(
@@ -2354,7 +2401,7 @@ def finished_windows(
             if replied:
                 continue
             signal_end = _next_start(any_start, start)
-            _, signal = _request_outcome(
+            signal = _request_outcome(
                 start,
                 end,
                 signal_end,
@@ -2363,7 +2410,7 @@ def finished_windows(
                 checks,
                 adapter,
                 final=command == adapter.final_review_comment,
-            )
+            ).signal
             if signal.outcome == "finished" and signal.at is not None:
                 capped = signal.at if signal_end is None else min(signal.at, signal_end)
                 windows.append((start, capped))
@@ -3137,9 +3184,9 @@ def collect_state(
             ),
         ),
     )
-    final = final_review_outcome(comments, raw_reviews, adapter, checks=checks)
-    incremental = incremental_review(
-        comments, adapter, raw_reviews, head_sha, checks=checks
+    final, final_ambiguous = _final_review(comments, raw_reviews, adapter, checks)
+    incremental, incremental_ambiguous = _incremental_review(
+        comments, adapter, raw_reviews, head_sha, checks
     )
     windows = finished_windows(comments, adapter, reviews=raw_reviews, checks=checks)
     findings = open_findings(threads, adapter)
@@ -3210,6 +3257,9 @@ def collect_state(
         "unresolved_thread_total": unresolved_total,
         "incremental_review_outcome": incremental.outcome,
         "incremental_review_on_head": on_head,
+        # Pending only because another command's request or reply may own its
+        # signals: re-post the same trigger rather than wait.
+        "incremental_review_ambiguous": incremental_ambiguous,
         # The newest trigger covered this head and has no answer yet: wait for it
         # rather than stack a second request.
         "review_running": running,
@@ -3222,6 +3272,9 @@ def collect_state(
         and adapter.local_review is None,
         "final_review_comment": adapter.final_review_comment,
         "final_review_outcome": final,
+        # Pending only because another command's request or reply may own its
+        # signals: re-post the same full-review command rather than wait.
+        "final_review_ambiguous": final_ambiguous,
         "needs_final_review": final not in ("finished", "not_required"),
         # The newest request was refused for the rate limit: wait until
         # retry_after, then re-post the SAME request. Never escalate.

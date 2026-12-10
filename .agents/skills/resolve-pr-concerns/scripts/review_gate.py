@@ -391,6 +391,13 @@ def _clip(text: str) -> str:
     return text if len(text) <= _MAX_DESCRIPTION else text[: _MAX_DESCRIPTION - 1] + "…"
 
 
+def _post_again(name: str, command: object) -> str:
+    """Describe a request the ambiguity guard holds: only re-posting it resolves it."""
+    return _clip(
+        f"{name}: post `{command}` again: another review's signals overlap this request"
+    )
+
+
 def gate_status(
     state: Mapping[str, Any], *, threads_enforced: bool = False
 ) -> tuple[str, str]:
@@ -417,6 +424,8 @@ def gate_status(
     if state["verdict"] not in ("pass", "findings"):
         # Pending, not failure: the reviewer's reply edit re-runs this workflow.
         if state.get("review_running"):
+            if state.get("incremental_review_ambiguous"):
+                return "pending", _post_again(name, trigger)
             return "pending", _clip(f"{name} is reviewing {sha7}")
         if state.get("incremental_review_on_head") and state.get(
             "incremental_review_outcome"
@@ -445,6 +454,8 @@ def gate_status(
             f"{name} reviewed {sha7}; final full review not run: post `{command}`"
         )
     if final == "pending":
+        if state.get("final_review_ambiguous"):
+            return "pending", _post_again(name, command)
         return "pending", _clip(f"{name}'s final full review is still running")
     if final == "failed":
         return "failure", _clip(
@@ -486,6 +497,8 @@ def _local_gate_status(
     if final == "not_requested":
         return "failure", _clip(f"{name}'s full review not run: post `{command}`")
     if final == "pending":
+        if state.get("final_review_ambiguous"):
+            return "pending", _post_again(name, command)
         return "pending", _clip(f"{name}'s full review is still running")
     if final == "failed":
         return "failure", _clip(

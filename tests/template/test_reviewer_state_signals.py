@@ -1083,6 +1083,53 @@ def test_a_review_in_the_new_format_with_an_open_thread_reads_as_findings(
     assert state["reported_finding_count"] == 1
 
 
+def test_a_full_request_the_guard_holds_reports_it_is_ambiguous(
+    monkeypatch: Any,
+) -> None:
+    """An unanswered trigger just before it: re-posting, not waiting, resolves it."""
+    comments = [_command(REQUEST, _TRIGGER), _command("2026-12-01T10:00:04Z")]
+    fake = _gh_fake(comments=comments, checks_by_sha=_finished_run_on(HEAD))
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["final_review_outcome"] == "pending"
+    assert state["final_review_ambiguous"] is True
+    assert state["incremental_review_ambiguous"] is False
+
+
+def test_a_trigger_the_guard_holds_reports_it_is_ambiguous(
+    monkeypatch: Any,
+) -> None:
+    comments = [_command(REQUEST), _command("2026-12-01T10:00:04Z", _TRIGGER)]
+    fake = _gh_fake(
+        comments=comments,
+        reviews=[_head_review()],
+        checks_by_sha=_finished_run_on(HEAD),
+    )
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["incremental_review_outcome"] == "pending"
+    assert state["incremental_review_ambiguous"] is True
+    assert state["final_review_outcome"] == "pending"
+    assert state["final_review_ambiguous"] is False
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ("@coderabbitai full review", "final_review"),
+        (_TRIGGER, "incremental_review"),
+    ],
+)
+def test_a_request_with_no_signal_yet_is_not_ambiguous(
+    monkeypatch: Any, body: str, field: str
+) -> None:
+    comments = [_command(REQUEST, body)]
+    monkeypatch.setattr(reviewer_state, "_gh_json", _gh_fake(comments=comments))
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state[f"{field}_outcome"] == "pending"
+    assert state[f"{field}_ambiguous"] is False
+
+
 def test_without_checks_read_the_review_signal_still_finishes(
     monkeypatch: Any,
 ) -> None:
