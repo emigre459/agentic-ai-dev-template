@@ -1058,3 +1058,24 @@ def test_a_summary_names_its_reviewed_sha_and_the_extras_are_capped(
     assert _sha(501) in queried
     assert _sha(59) in queried and _sha(11) in queried
     assert _sha(10) not in queried
+
+
+def test_the_checks_query_keeps_small_page_sizes_and_filters(
+    monkeypatch: Any,
+) -> None:
+    """Pin the page sizes, so the query's point cost cannot drift back up.
+
+    The cost is ~(100 + 100 x suites + 100 x suites x runs) requests; a larger
+    ``first:`` can exhaust the gate token's point budget.
+    """
+    calls: list[str] = []
+    monkeypatch.setattr(reviewer_state, "_gh_json", _gh_fake(calls=calls))
+    extras = [_sha(i) for i in range(1, 80)]
+    reviewer_state.fetch_check_events("octo/example", 7, CODERABBIT, extras)
+    (query,) = calls
+    assert "commits(last: 100)" in query
+    assert "checkSuites(first: 5, filterBy: {checkName: $checkName})" in query
+    assert "checkRuns(first: 5, filterBy: {checkName: $checkName})" in query
+    assert len(re.findall(r"object\(oid:", query)) == 50
+    # Requests: 1 + 1 + 100 suites + 500 runs, plus 7 per alias; under 15 points.
+    assert (2 + 100 + 500 + 7 * 50) / 100 < 15

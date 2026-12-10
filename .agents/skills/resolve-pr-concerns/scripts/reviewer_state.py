@@ -2849,13 +2849,16 @@ query($owner:String!, $name:String!, $pr:Int!, $checkName:String!) {
     }
 """
 
+# GraphQL cost is ~(1 + commits + suites + runs connections) / 100 points, each
+# counted at its page size: 100 commits x 5 suites x 5 runs plus 50 aliases is ~10
+# points of the gate token's 1,000/hour, so keep these sizes and the filters small.
 _CHECKS_FRAGMENT = """
 fragment CheckData on Commit {
   oid
-  checkSuites(first: 50) {
+  checkSuites(first: 5, filterBy: {checkName: $checkName}) {
     nodes {
       app { slug }
-      checkRuns(first: 50, filterBy: {checkName: $checkName}) {
+      checkRuns(first: 5, filterBy: {checkName: $checkName}) {
         nodes { name status conclusion startedAt completedAt title }
       }
     }
