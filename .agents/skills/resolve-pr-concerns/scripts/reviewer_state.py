@@ -58,6 +58,7 @@ the head's own diff is the same patch that commit was reviewed on (``same_patch`
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import re
@@ -1187,8 +1188,16 @@ def _classify(
     comments: Sequence[Mapping[str, Any]],
     reviews: Sequence[Mapping[str, Any]],
     adapter: ReviewerAdapter,
+    signal_end: str | None,
+    checks: Sequence[CheckEvent],
 ) -> str:
-    """Classify one full-review request from the replies before the next request."""
+    """Classify one full-review request from the replies before the next request.
+
+    A reply that decides (done, failed, a partial reply with its review) decides as
+    it always has. Otherwise -- no reply, a non-terminal one, or a partial one with
+    no review -- the adapter's completion signals in ``[start, signal_end)`` do,
+    unless the reply says the request was refused for the rate limit (it never ran).
+    """
     done = adapter.final_review_done_pattern
     failed = adapter.final_review_failed_pattern
     partial = adapter.final_review_partial_pattern
@@ -1228,20 +1237,27 @@ def _classify(
                 return "finished"
     if any(failed.search(b) for b in bodies):
         return "failed"
-    return "pending"
+    if refused:
+        return "pending"
+    signal = signal_outcome(start, signal_end, reviews, checks, adapter).outcome
+    return "failed" if signal == "not_reviewed" else signal
 
 
 def final_review_outcome(
     comments: Iterable[Mapping[str, Any]],
     reviews: Iterable[Mapping[str, Any]],
     adapter: ReviewerAdapter,
+    *,
+    checks: Sequence[CheckEvent] = (),
 ) -> str:
     """Return the state of the reviewer's final full review on this PR.
 
     ``"not_required"`` when the adapter has no final review; ``"not_requested"``
     when nobody posted ``final_review_comment`` as a whole comment; otherwise
     ``"finished"`` if any request finished, else the newest request's ``"failed"``
-    or ``"pending"``. Not tied to the head SHA: fixes after the full review are
+    or ``"pending"``. A request no reply decides is decided by the completion
+    signals (``signal_outcome``) in its window, which ends at the next request of
+    either kind. Not tied to the head SHA: fixes after the full review are
     re-checked incrementally, through ``review_verdict``.
     """
     if adapter.final_review_comment is None:
@@ -1256,8 +1272,17 @@ def final_review_outcome(
     if not commands:
         return "not_requested"
     starts = [c.get("created_at") or "" for c in commands]
+    every_start = request_starts(ordered, adapter)
     outcomes = [
-        _classify(start, end, ordered, review_list, adapter)
+        _classify(
+            start,
+            end,
+            ordered,
+            review_list,
+            adapter,
+            _next_start(every_start, start),
+            checks,
+        )
         for start, end in zip(starts, [*starts[1:], None])
     ]
     return "finished" if "finished" in outcomes else outcomes[-1]
@@ -1831,8 +1856,108 @@ def check_events(
     return list(events.values())
 
 
+class SignalResult(NamedTuple):
+    """What the completion signals in one request's window say.
+
+    ``outcome`` is ``finished``, ``failed``, ``not_reviewed`` or ``pending``;
+    ``at`` is when the deciding signal completed (``None`` while pending).
+    """
+
+    outcome: str
+    at: str | None
+
+
+def request_starts(
+    comments: Sequence[Mapping[str, Any]], adapter: ReviewerAdapter
+) -> list[str]:
+    """Return the sorted creation times of every review request of either kind.
+
+    A request is a comment that is exactly the adapter's ``trigger_comment`` or its
+    ``final_review_comment``. Each one ends the signal window of the one before.
+    """
+    commands = {adapter.trigger_comment, adapter.final_review_comment} - {None}
+    return sorted(
+        _created(c) for c in comments if (c.get("body") or "").strip() in commands
+    )
+
+
+def _next_start(starts: Sequence[str], start: str) -> str | None:
+    """Return the first of the sorted ``starts`` after ``start``, else ``None``."""
+    index = bisect.bisect_right(starts, start)
+    return starts[index] if index < len(starts) else None
+
+
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _within(moment: str, start: str, end: str | None) -> bool:
+    return start <= moment and (end is None or moment < end)
+
+
+def signal_outcome(
+    start: str,
+    end: str | None,
+    reviews: Sequence[Mapping[str, Any]],
+    checks: Sequence[CheckEvent],
+    adapter: ReviewerAdapter,
+) -> SignalResult:
+    """Decide one request's window ``[start, end)`` from the completion signals.
+
+    With the ``review`` signal on, a live reviewer review submitted in the window
+    whose body has text besides HTML comments and whitespace finished it (a review
+    holding only thread replies has none). Otherwise, with the ``check`` signal on,
+    the earliest check event anchored in the window decides: the request's own
+    check starts within seconds, so a later one (an auto-review on a push) is other
+    activity. A check that started in the window answers this request even when it
+    completed after ``end``.
+
+    Parameters
+    ----------
+    start : str
+        The request comment's creation time.
+    end : str or None
+        The next request's creation time (either kind); ``None`` for the newest.
+    reviews : Sequence[Mapping[str, Any]]
+        PR reviews as returned by the GitHub API.
+    checks : Sequence[CheckEvent]
+        The reviewer's check events, from ``check_events``.
+    adapter : ReviewerAdapter
+        Configured reviewer adapter; its ``completion_signals`` say which count.
+
+    Returns
+    -------
+    SignalResult
+        ``finished`` (``at`` the review's ``submitted_at`` or the check's
+        completion), ``failed`` or ``not_reviewed`` from the check, else
+        ``pending`` (a running or ignored check, or no signal yet).
+    """
+    signals = adapter.completion_signals
+    if signals.review:
+        landed = [
+            r.get("submitted_at") or ""
+            for r in reviews
+            if ((r.get("user") or {}).get("login")) in adapter.bot_logins
+            and _live(r)
+            and _within(r.get("submitted_at") or "", start, end)
+            and _HTML_COMMENT.sub("", r.get("body") or "").strip()
+        ]
+        if landed:
+            return SignalResult("finished", min(landed))
+    if signals.check is not None:
+        anchored = [c for c in checks if _within(c.anchor, start, end)]
+        if anchored:
+            first = min(anchored, key=lambda c: c.anchor)
+            if first.outcome in ("finished", "failed", "not_reviewed"):
+                return SignalResult(first.outcome, first.completed_at or first.anchor)
+    return SignalResult("pending", None)
+
+
 def finished_windows(
-    comments: Iterable[Mapping[str, Any]], adapter: ReviewerAdapter
+    comments: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    *,
+    reviews: Sequence[Mapping[str, Any]] = (),
+    checks: Sequence[CheckEvent] = (),
 ) -> list[tuple[str, str]]:
     """Return ``(request, reply's last edit)`` for every review request that finished.
 
@@ -1841,18 +1966,26 @@ def finished_windows(
     ends at the next request of either kind: a late edit to one request's reply must
     not vouch for reviews posted while a later request ran (and maybe failed).
 
+    A request with no done reply that the completion signals finished
+    (``signal_outcome``) gets ``(request, completion time)`` instead, capped at the
+    next request of either kind.
+
     Parameters
     ----------
     comments : Iterable[Mapping[str, Any]]
         PR issue comments.
     adapter : ReviewerAdapter
         Configured reviewer adapter.
+    reviews : Sequence[Mapping[str, Any]]
+        PR reviews, for the ``review`` completion signal.
+    checks : Sequence[CheckEvent]
+        The reviewer's check events, for the ``check`` completion signal.
 
     Returns
     -------
     list[tuple[str, str]]
         ``(request time, end time)`` pairs, the end being the done reply's last
-        edit or the next request, whichever is earlier.
+        edit (or the signal's completion) or the next request, whichever is earlier.
     """
     ordered = sorted(comments, key=_created)
     commands = [
@@ -1866,14 +1999,24 @@ def finished_windows(
     every_start = sorted(
         t for command, _ in commands for t in _requests(ordered, command)
     )
+    any_start = request_starts(ordered, adapter)
     windows: list[tuple[str, str]] = []
     for command, done in commands:
         starts = _requests(ordered, command)
         for start, end in zip(starts, [*starts[1:], None]):
             later = [t for t in every_start if t > start]
+            replied = False
             for reply in _replies_between(start, end, ordered, adapter):
                 if done.search(reply.get("body") or ""):
+                    replied = True
                     windows.append((start, min([_edited(reply), *later[:1]])))
+            if replied:
+                continue
+            signal_end = _next_start(any_start, start)
+            signal = signal_outcome(start, signal_end, reviews, checks, adapter)
+            if signal.outcome == "finished" and signal.at is not None:
+                capped = signal.at if signal_end is None else min(signal.at, signal_end)
+                windows.append((start, capped))
     return windows
 
 

@@ -912,7 +912,9 @@ def test_an_interleaved_incremental_reply_does_not_finish_a_running_full_review(
     None
 ):
     comments = _interleaved(_IN_PROGRESS)
-    assert _outcome(comments, [_INCREMENTAL_REVIEW]) == "pending"
+    # Pins pre-#156 reply-only behavior: with signals on, the review finishes it.
+    reply_only = CODERABBIT._replace(completion_signals=reviewer_state.NO_SIGNALS)
+    assert _outcome(comments, [_INCREMENTAL_REVIEW], reply_only) == "pending"
 
 
 def test_the_full_reply_is_found_past_an_interleaved_incremental_reply() -> None:
@@ -934,7 +936,9 @@ def test_an_incremental_not_completed_reply_does_not_rescue_a_full_review() -> N
             _INCREMENTAL_NOT_COMPLETED, "2026-09-28T10:00:08Z", "2026-09-28T10:03:00Z"
         ),
     ]
-    assert _outcome(comments, [_INCREMENTAL_REVIEW]) == "pending"
+    # Pins pre-#156 reply-only behavior: with signals on, the review finishes it.
+    reply_only = CODERABBIT._replace(completion_signals=reviewer_state.NO_SIGNALS)
+    assert _outcome(comments, [_INCREMENTAL_REVIEW], reply_only) == "pending"
 
 
 def test_an_incremental_failure_does_not_fail_the_full_review() -> None:

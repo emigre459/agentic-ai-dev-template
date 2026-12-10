@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -281,3 +282,304 @@ def test_null_collections_are_empty() -> None:
     assert check_events([commit], _status_adapter()) == []
     commit = {"oid": "a", "checkSuites": {"nodes": None}, "status": {"contexts": None}}
     assert check_events([commit], _status_adapter()) == []
+
+
+# --- signal_outcome: which request a signal answers, and how it decides ------
+
+CODERABBIT = load_reviewer(key="coderabbit")
+OFF = CODERABBIT._replace(completion_signals=reviewer_state.NO_SIGNALS)
+SignalResult = reviewer_state.SignalResult
+
+# CodeRabbit's command-reply shapes, as in test_reviewer_state.py.
+_REPLY = "<!-- This is an auto-generated reply by CodeRabbit -->\n"
+_FULL_DONE = (
+    _REPLY + "<details>\n<summary>✅ Action performed</summary>\n\n"
+    "Full review finished.\n\n</details>"
+)
+_FULL_FAILED = (
+    _REPLY + "<details>\n<summary>❌ Action failed</summary>\n\n"
+    "Review failed.\n\n</details>"
+)
+_NOT_COMPLETED = _REPLY + (
+    "<details>\n<summary>⚠️ Action not completed</summary>\n\n"
+    "Deferred architecture/priority summary could not be published.\n\n</details>"
+)
+_IN_PROGRESS = _REPLY + "Full review triggered."
+_RATE_LIMITED_FULL = _REPLY + (
+    "<details>\n<summary>⚠️ Action not completed</summary>\n\nReview rate limited.\n\n"
+    "---\n\nYour included review limit is currently reached under our Fair Usage "
+    "Limits Policy. This review may still proceed through usage-based billing if "
+    "eligible. Your next included review will be available in 13 minutes.\n\n"
+    "</details>"
+)
+# A findings review in the reviewer's newer layout: no verdict line the adapter's
+# patterns know, only a marker comment and the findings.
+_V2_FINDINGS = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n## Actionable comments\n\n"
+    "- Guard the empty list."
+)
+
+REQUEST = "2026-12-01T10:00:00Z"
+ANCHOR = "2026-12-01T10:00:20Z"  # the request's own check starts seconds later
+DONE = "2026-12-01T10:06:00Z"
+
+
+def _comment(
+    body: str,
+    created: str,
+    updated: str | None = None,
+    login: str = "coderabbitai[bot]",
+) -> dict[str, Any]:
+    return {
+        "body": body,
+        "user": {"login": login},
+        "created_at": created,
+        "updated_at": updated or created,
+    }
+
+
+def _command(created: str, body: str = "@coderabbitai full review") -> dict[str, Any]:
+    return _comment(body, created, login="a-human")
+
+
+def _reply(body: str) -> dict[str, Any]:
+    return _comment(body, "2026-12-01T10:00:08Z", DONE)
+
+
+def _rabbit(
+    body: str, submitted: str = "2026-12-01T10:05:00Z", state: str = "COMMENTED"
+) -> dict[str, Any]:
+    return {
+        "body": body,
+        "user": {"login": "coderabbitai[bot]"},
+        "commit_id": "abc123",
+        "submitted_at": submitted,
+        "state": state,
+    }
+
+
+def _check(
+    outcome: str = "finished", anchor: str = ANCHOR, completed: str | None = DONE
+) -> Any:
+    return CheckEvent("abc123", "check_run", anchor, completed, outcome)
+
+
+def _final(
+    comments: Sequence[dict[str, Any]],
+    reviews: Sequence[dict[str, Any]] = (),
+    checks: Sequence[Any] = (),
+    adapter: Any = CODERABBIT,
+) -> str:
+    return str(
+        reviewer_state.final_review_outcome(
+            comments, list(reviews), adapter, checks=list(checks)
+        )
+    )
+
+
+def test_request_starts_lists_both_kinds_sorted() -> None:
+    comments = [
+        _command("2026-12-01T10:05:00Z", "@coderabbitai review"),
+        _command(REQUEST),
+        _command("2026-12-01T10:07:00Z", "Next: `@coderabbitai full review`"),
+        _comment(_IN_PROGRESS, "2026-12-01T10:00:08Z"),
+    ]
+    assert reviewer_state.request_starts(comments, CODERABBIT) == [
+        REQUEST,
+        "2026-12-01T10:05:00Z",
+    ]
+
+
+def test_no_signals_is_pending() -> None:
+    assert reviewer_state.signal_outcome(REQUEST, None, [], [], CODERABBIT) == (
+        SignalResult("pending", None)
+    )
+
+
+def test_a_review_finish_beats_the_check() -> None:
+    review = _rabbit(_V2_FINDINGS)
+    result = reviewer_state.signal_outcome(
+        REQUEST, None, [review], [_check("not_reviewed")], CODERABBIT
+    )
+    assert result == SignalResult("finished", review["submitted_at"])
+
+
+def test_a_finished_check_reports_its_completion_time() -> None:
+    result = reviewer_state.signal_outcome(REQUEST, None, [], [_check()], CODERABBIT)
+    assert result == SignalResult("finished", DONE)
+
+
+def test_a_check_completing_after_the_next_request_still_answers_its_own() -> None:
+    """It started inside the window; when it ends doesn't move it to the next one."""
+    late = _check(completed="2026-12-01T10:30:00Z")
+    later_request = "2026-12-01T10:10:00Z"
+    result = reviewer_state.signal_outcome(
+        REQUEST, later_request, [], [late], CODERABBIT
+    )
+    assert result == SignalResult("finished", "2026-12-01T10:30:00Z")
+    comments = [_command(REQUEST), _command(later_request)]
+    assert _final(comments, checks=[late]) == "finished"
+
+
+# Each case: (comments, reviews, checks, with signals, pre-#156 reply-only result).
+_CASES: dict[str, tuple[list[Any], list[Any], list[Any], str, str]] = {
+    "v2 findings review, no reply": (
+        [_command(REQUEST)],
+        [_rabbit(_V2_FINDINGS)],
+        [],
+        "finished",
+        "pending",
+    ),
+    "finished check, no reply, no review": (
+        [_command(REQUEST)],
+        [],
+        [_check()],
+        "finished",
+        "pending",
+    ),
+    "running check": (
+        [_command(REQUEST)],
+        [],
+        [_check("running")],
+        "pending",
+        "pending",
+    ),
+    "not-reviewed check": (
+        [_command(REQUEST)],
+        [],
+        [_check("not_reviewed")],
+        "failed",
+        "pending",
+    ),
+    "failed check": ([_command(REQUEST)], [], [_check("failed")], "failed", "pending"),
+    "rate-limited (ignored) check": (
+        [_command(REQUEST)],
+        [],
+        [_check("ignored")],
+        "pending",
+        "pending",
+    ),
+    "check anchored before the request": (
+        [_command(REQUEST)],
+        [],
+        [_check(anchor="2026-12-01T09:59:00Z")],
+        "pending",
+        "pending",
+    ),
+    "check anchored after a later incremental trigger": (
+        [_command(REQUEST), _command("2026-12-01T10:02:00Z", "@coderabbitai review")],
+        [],
+        [_check(anchor="2026-12-01T10:02:10Z")],
+        "pending",
+        "pending",
+    ),
+    "earliest check decides": (
+        [_command(REQUEST)],
+        [],
+        [_check("finished", anchor="2026-12-01T10:03:00Z"), _check("not_reviewed")],
+        "failed",
+        "pending",
+    ),
+    "review holding only an HTML comment": (
+        [_command(REQUEST)],
+        [_rabbit("  <!-- x -->\n ")],
+        [],
+        "pending",
+        "pending",
+    ),
+    "empty review": ([_command(REQUEST)], [_rabbit("")], [], "pending", "pending"),
+    "dismissed review": (
+        [_command(REQUEST)],
+        [_rabbit(_V2_FINDINGS, state="DISMISSED")],
+        [],
+        "pending",
+        "pending",
+    ),
+    "failed reply beats a finished check": (
+        [_command(REQUEST), _reply(_FULL_FAILED)],
+        [],
+        [_check()],
+        "failed",
+        "failed",
+    ),
+    "done reply beats a failed check": (
+        [_command(REQUEST), _reply(_FULL_DONE)],
+        [],
+        [_check("failed")],
+        "finished",
+        "finished",
+    ),
+    "in-progress reply hands over to the check": (
+        [_command(REQUEST), _reply(_IN_PROGRESS)],
+        [],
+        [_check()],
+        "finished",
+        "pending",
+    ),
+    "not-completed reply with no summary hands over": (
+        [_command(REQUEST), _reply(_NOT_COMPLETED)],
+        [],
+        [_check()],
+        "finished",
+        "pending",
+    ),
+    "rate-limit refusal ignores the check": (
+        [_command(REQUEST), _reply(_RATE_LIMITED_FULL)],
+        [_rabbit(_V2_FINDINGS)],
+        [_check()],
+        "pending",
+        "pending",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_CASES))
+def test_final_review_from_signals(case: str) -> None:
+    comments, reviews, checks, expected, _ = _CASES[case]
+    assert _final(comments, reviews, checks) == expected
+
+
+@pytest.mark.parametrize("case", sorted(_CASES))
+def test_signals_off_give_the_reply_only_result(case: str) -> None:
+    comments, reviews, checks, _, today = _CASES[case]
+    assert _final(comments, reviews, checks, adapter=OFF) == today
+
+
+# --- finished_windows: a signal finish opens a window ------------------------
+
+
+def test_finished_windows_include_a_check_finish() -> None:
+    windows = reviewer_state.finished_windows(
+        [_command(REQUEST)], CODERABBIT, checks=[_check()]
+    )
+    assert (REQUEST, DONE) in windows
+
+
+def test_finished_windows_include_a_review_finish() -> None:
+    review = _rabbit(_V2_FINDINGS)
+    windows = reviewer_state.finished_windows(
+        [_command(REQUEST)], CODERABBIT, reviews=[review]
+    )
+    assert (REQUEST, review["submitted_at"]) in windows
+
+
+def test_finished_windows_cap_a_signal_finish_at_the_next_request() -> None:
+    later_request = "2026-12-01T10:03:00Z"
+    comments = [_command(REQUEST), _command(later_request, "@coderabbitai review")]
+    windows = reviewer_state.finished_windows(comments, CODERABBIT, checks=[_check()])
+    assert (REQUEST, later_request) in windows
+
+
+def test_finished_windows_keep_the_done_reply_window() -> None:
+    comments = [_command(REQUEST), _reply(_FULL_DONE)]
+    windows = reviewer_state.finished_windows(
+        comments, CODERABBIT, checks=[_check(completed="2026-12-01T10:04:00Z")]
+    )
+    assert windows == [(REQUEST, DONE)]
+
+
+def test_finished_windows_without_signals_are_reply_only() -> None:
+    windows = reviewer_state.finished_windows(
+        [_command(REQUEST)], OFF, reviews=[_rabbit(_V2_FINDINGS)], checks=[_check()]
+    )
+    assert windows == []
