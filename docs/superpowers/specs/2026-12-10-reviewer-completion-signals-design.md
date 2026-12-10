@@ -287,7 +287,7 @@ Shapes taken from live data:
 - Rate-limited (`neutral`), skipped, and not-reviewed-text checks → not finished.
 - Commit statuses are ignored unless `sources` opts in; with the opt-in, a `success`
   status reading "Review skipped" → not reviewed.
-- A refused check query → `check_signal: "unavailable"`; the review signal still
+- A refused check query → `check_signal.state == "unavailable"`, with a remedy; the review signal still
   finishes a findings review.
 - A partial final reply with no v1 summary, plus a finished check → `finished`.
 - Bugbot: untracked requests stay `not_tracked`; a finished check on the head → the
