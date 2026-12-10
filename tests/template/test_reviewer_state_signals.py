@@ -1171,6 +1171,19 @@ def test_an_http_403_is_also_a_refusal(monkeypatch: Any) -> None:
     assert state["check_signal"]["error"] == "gh: HTTP 403"
 
 
+def test_a_graphql_forbidden_error_is_also_a_refusal(monkeypatch: Any) -> None:
+    forbidden = (
+        "GraphQL: FORBIDDEN "
+        "(repository.pullRequest.commits.nodes.0.commit.checkSuites)"
+    )
+    fake = _gh_fake(comments=[_command(REQUEST)], refuse=forbidden)
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["check_signal"]["state"] == "unavailable"
+    assert state["check_signal"]["error"] == forbidden
+    assert _REMEDY_TEXT in state["check_signal"]["remedy"]
+
+
 def test_any_other_gh_failure_propagates(monkeypatch: Any) -> None:
     fake = _gh_fake(comments=[_command(REQUEST)], refuse="gh: HTTP 502")
     monkeypatch.setattr(reviewer_state, "_gh_json", fake)

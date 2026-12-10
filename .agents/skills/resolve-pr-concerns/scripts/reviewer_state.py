@@ -2991,8 +2991,11 @@ _STATUS_FIELDS = """
 """
 
 _FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
-# GitHub refuses the checks query this way when the token lacks ``checks: read``.
-_CHECKS_REFUSED = re.compile(r"Resource not accessible by integration|HTTP 403")
+# GitHub refuses the checks query this way when the token lacks ``checks: read``
+# (``FORBIDDEN`` is the GraphQL error type gh prints for it).
+_CHECKS_REFUSED = re.compile(
+    r"Resource not accessible by integration|HTTP 403|\bFORBIDDEN\b"
+)
 _MAX_EXTRA_SHAS = 50
 _CHECKS_REMEDY = (
     "Add `checks: read` to the permissions of .github/workflows/review-gate.yml "
