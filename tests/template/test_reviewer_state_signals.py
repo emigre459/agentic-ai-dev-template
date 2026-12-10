@@ -1248,8 +1248,11 @@ def test_the_checks_query_keeps_small_page_sizes_and_filters(
     reviewer_state.fetch_check_events("octo/example", 7, CODERABBIT, extras)
     (query,) = calls
     assert "commits(last: 30)" in query
-    assert "checkSuites(first: 5, filterBy: {checkName: $checkName})" in query
-    assert "checkRuns(first: 5, filterBy: {checkName: $checkName})" in query
+    # The newest suites and runs, every run (re-runs too), not only the latest.
+    assert "checkSuites(last: 5, filterBy: {checkName: $checkName})" in query
+    assert (
+        "checkRuns(last: 5, filterBy: {checkName: $checkName, checkType: ALL})" in query
+    )
     assert len(re.findall(r"object\(oid:", query)) == 50
     # Requests: 1 + 1 + 30 suites + 150 runs, plus 7 per alias; about 5 points.
     assert (2 + 30 + 150 + 7 * 50) / 100 < 6
