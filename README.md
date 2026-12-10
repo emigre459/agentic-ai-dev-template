@@ -304,7 +304,8 @@ review. A misspelled key or a negative value fails loudly.
 An adapter's optional `completion_signals` list says which GitHub records show a
 review request finished when the reviewer posts no "finished" reply. Absent, it
 defaults to a `check` plus a `review`, so a skills update alone unblocks a reviewer
-that stopped replying; `[]` turns them off (reply patterns only).
+that stopped replying; `[]` turns the completion signals off, so only the reply
+patterns finish a request (the thread-count verdict fallback applies either way).
 
 - `{"type": "check"}`: the reviewer's check run, matched by its app (`bot_logins`)
   and `name` (default: the adapter's `check_name`). `sources` is `["check_run"]`

@@ -23,15 +23,17 @@ When no reply decides, the adapter's ``completion_signals`` do: GitHub's own rec
 of the review rather than its wording. A ``review`` signal is a submitted reviewer
 review with text; a ``check`` signal is the reviewer's check run on a PR commit
 (``success`` finished, ``failure`` failed, ``skipped`` or a title matching
-``not_reviewed_pattern`` not reviewed). They are on by default (``[]`` turns them
-off), so a reviewer that posts no "finished" reply still finishes. A request's signal
-window runs to the next request of either kind. When the earliest check in it ended
-failed, not reviewed or neutral, only reviews submitted before that check completed
-can finish the request. A review submitted while a check that started before the window was
-still running on its commit belongs to that earlier run, not this request. When
-another command's request is still unanswered just before this one, or another
-command's reply is in the window, signals don't decide and the request stays
-pending; re-posting the same command breaks the tie.
+``not_reviewed_pattern`` not reviewed). They are on by default, so a reviewer that
+posts no "finished" reply still finishes; ``[]`` turns the completion signals off
+(the thread-count verdict below still applies to a head a reply window covers). A
+request's signal window runs to the next request of either kind. When the earliest
+check in it ended failed, not reviewed or neutral, only reviews submitted before
+that check completed can finish the request. A review submitted while a check that
+started before the window was still running on its commit belongs to that earlier
+run, not this request. When another command's request is still unanswered just
+before this one, or another command's reply is in the window, signals don't decide
+and the request stays pending (``final_review_ambiguous`` /
+``incremental_review_ambiguous``); re-posting the same command breaks the tie.
 
 Also returns ``rate_limit``: whether the reviewer refused the newest review request
 (trigger or final-review comment) for its rate limit, and when to retry. Such a
@@ -446,7 +448,7 @@ class CompletionSignals(NamedTuple):
     review: bool
 
 
-#: Signals off: only the reviewer's reply comment counts (pre-#156 behavior).
+#: Signals off: no completion signal; the reviewer's reply comment decides a request.
 NO_SIGNALS = CompletionSignals(None, False)
 
 
