@@ -789,6 +789,50 @@ def test_incremental_counts_a_check_on_the_head() -> None:
     assert result.outcome == "finished"
 
 
+# A full review answered by a review on H1 (no reply), then a fix pushed as H2 and a
+# trigger: the head filter must not hide the full review's answer from the guard.
+H1 = "c1" * 20
+H2 = "d2" * 20
+_F_AT = "2026-12-01T10:00:00Z"
+_T_AT = "2026-12-01T11:00:00Z"
+_F_ANSWER = {**_rabbit(_V2_FINDINGS, submitted="2026-12-01T10:05:00Z"), "commit_id": H1}
+
+
+def _trigger_on_h2(
+    reviews: Sequence[dict[str, Any]] = (), checks: Sequence[Any] = ()
+) -> Any:
+    return reviewer_state.incremental_review(
+        [_command(_F_AT), _command(_T_AT, _TRIGGER)],
+        CODERABBIT,
+        [_F_ANSWER, *reviews],
+        H2,
+        checks=list(checks),
+    )
+
+
+def _check_on_h2(outcome: str) -> Any:
+    return CheckEvent(
+        H2, "check_run", "2026-12-01T11:00:20Z", "2026-12-01T11:03:10Z", outcome
+    )
+
+
+def test_a_trigger_after_a_full_review_answered_on_an_older_head_finishes() -> None:
+    own = {**_rabbit(_V2_FINDINGS, submitted="2026-12-01T11:03:00Z"), "commit_id": H2}
+    result = _trigger_on_h2([own])
+    assert result.outcome == "finished"
+    assert result.replied_at == own["submitted_at"]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [("failed", "failed"), ("not_reviewed", "not_completed")],
+)
+def test_a_trigger_after_a_full_review_on_an_older_head_reads_its_own_check(
+    outcome: str, expected: str
+) -> None:
+    assert _trigger_on_h2(checks=[_check_on_h2(outcome)]).outcome == expected
+
+
 # --- verdict from GitHub data when no summary pattern matches ------------------
 
 _CLEAN_SUMMARY = "No actionable comments were generated in the recent review."

@@ -1807,7 +1807,8 @@ def incremental_review(
     (``replied_at`` its time), a failed check ``"failed"``, a skipped or
     rate-limited one ``"not_completed"``. Another command's unanswered request
     right before the trigger leaves it ``"pending"``. When ``head_sha`` is given,
-    only reviews and check events on that commit count as signals.
+    only reviews and check events on that commit decide the trigger's own window;
+    whether that earlier request was answered is read from every commit.
 
     Parameters
     ----------
@@ -1856,9 +1857,6 @@ def incremental_review(
         landed = _verdict_review_since(reviews, head_sha, requested, adapter)
         if landed:
             return IncrementalReview("finished", requested, min(landed))
-    if head_sha is not None:
-        reviews = [r for r in reviews if r.get("commit_id") == head_sha]
-        checks = [c for c in checks if c.sha == head_sha]
     _, signal = _request_outcome(
         requested,
         None,
@@ -1868,6 +1866,14 @@ def incremental_review(
         checks,
         adapter,
         final=False,
+        own_reviews=(
+            None
+            if head_sha is None
+            else [r for r in reviews if r.get("commit_id") == head_sha]
+        ),
+        own_checks=(
+            None if head_sha is None else [c for c in checks if c.sha == head_sha]
+        ),
     )
     if signal.outcome == "finished":
         return IncrementalReview("finished", requested, signal.at)
@@ -2236,20 +2242,31 @@ def _request_outcome(
     adapter: ReviewerAdapter,
     *,
     final: bool,
+    own_reviews: Sequence[Mapping[str, Any]] | None = None,
+    own_checks: Sequence[CheckEvent] | None = None,
 ) -> tuple[str, SignalResult]:
     """Return one request's reply outcome and what its signals decide.
 
     The signals decide only when no reply does (``_reply_outcome`` is
     ``pending``) and ``_signals_ambiguous`` is false; otherwise the signal result
-    is ``pending``. ``_classify`` and ``finished_windows`` both read this, so a
-    signal window exists exactly when a request finished from its signals.
+    is ``pending``. ``_classify``, ``incremental_review`` and ``finished_windows``
+    all read this, so a signal window exists exactly when a request finished from
+    its signals. The guard always reads every review and check (another request's
+    answer may be on another commit); ``own_reviews`` / ``own_checks``, when given,
+    narrow only the signals that decide this request's own window.
     """
     reply = _reply_outcome(start, end, comments, reviews, adapter, final=final)
     if reply != "pending" or _signals_ambiguous(
         start, comments, reviews, checks, adapter, final=final
     ):
         return reply, SignalResult("pending", None)
-    return reply, signal_outcome(start, signal_end, reviews, checks, adapter)
+    return reply, signal_outcome(
+        start,
+        signal_end,
+        reviews if own_reviews is None else own_reviews,
+        checks if own_checks is None else own_checks,
+        adapter,
+    )
 
 
 def finished_windows(
