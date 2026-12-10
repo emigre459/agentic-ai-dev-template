@@ -588,7 +588,30 @@ skills update never rewrites it. At the first release after v0.5.1, add `checks:
 read` to its `permissions:`, the `check_run: types: [completed]` trigger, its
 `if:` filter that skips `github-actions` check runs, and the
 `github.event.check_run.pull_requests[0].number` operand of `PR:`, or recopy the
-file from that tag. No Actions setting is involved. Without them, the gate can't
+file from that tag. The pieces, copied from the file (the `if:` clause is appended
+to the job's existing condition, and the new `PR:` operand goes between
+`issue.number` and `inputs.pr`):
+
+```yaml
+on:
+  # ... your existing triggers ...
+  # The reviewer's check run finishing ends a review that submits no review.
+  check_run:
+    types: [completed]
+
+permissions:
+  # ... your existing permissions ...
+  checks: read
+
+jobs:
+  compute:
+    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || github.event.check_run.app.slug != 'github-actions')
+    steps:
+      # ... in the "Post the review-gate status" step's env:
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.pull_requests[0].number || inputs.pr }}
+```
+
+No Actions setting is involved. Without them, the gate can't
 read the reviewer's check run, so only agents (not the gate) see a clean review
 that submitted no review; `reviewer_state.py` reports `check_signal.state:
 "unavailable"` with the fix, and the gate logs it as a warning. A completed check
