@@ -833,6 +833,91 @@ def test_a_trigger_after_a_full_review_on_an_older_head_reads_its_own_check(
     assert _trigger_on_h2(checks=[_check_on_h2(outcome)]).outcome == expected
 
 
+# --- a review from an earlier run still in flight is not the next request's ------
+
+_LATE_F = "2026-12-01T10:00:30Z"
+
+
+def _check_on(
+    sha: str, anchor: str, completed: str | None, outcome: str = "finished"
+) -> Any:
+    return CheckEvent(sha, "check_run", anchor, completed, outcome)
+
+
+def _review_on(sha: str, submitted: str) -> dict[str, Any]:
+    return {**_rabbit(_V2_FINDINGS, submitted=submitted), "commit_id": sha}
+
+
+# F's own check, starting once the earlier run is done.
+_F_OWN = _check_on(H1, "2026-12-01T10:01:20Z", "2026-12-01T10:06:00Z")
+
+
+def test_a_trigger_review_landing_after_a_full_request_does_not_finish_it() -> None:
+    """T at 10:00:00, F at 10:00:30: T's review (10:01:00) lands while T's check runs."""
+    comments = [_command(REQUEST, _TRIGGER), _command(_LATE_F)]
+    t_check = _check_on(H1, "2026-12-01T10:00:20Z", "2026-12-01T10:01:10Z")
+    t_review = _review_on(H1, "2026-12-01T10:01:00Z")
+    assert _final(comments, [t_review], [t_check]) == "pending"
+    windows = reviewer_state.finished_windows(
+        comments, CODERABBIT, reviews=[t_review], checks=[t_check, _F_OWN]
+    )
+    assert (_LATE_F, "2026-12-01T10:06:00Z") in windows
+    assert _final(comments, [t_review], [t_check, _F_OWN]) == "finished"
+
+
+def test_an_auto_review_started_before_a_full_request_does_not_finish_it() -> None:
+    """A push at 10:00:00 starts an auto-review whose review lands after F."""
+    comments = [_command("2026-12-01T09:00:00Z", _TRIGGER), _command(_LATE_F)]
+    checks = [
+        _check_on(H1, "2026-12-01T09:00:20Z", "2026-12-01T09:03:10Z"),
+        _check_on(H2, "2026-12-01T10:00:05Z", "2026-12-01T10:01:10Z"),
+    ]
+    reviews = [
+        _review_on(H1, "2026-12-01T09:03:00Z"),
+        _review_on(H2, "2026-12-01T10:01:00Z"),
+    ]
+    assert _final(comments, reviews, checks) == "pending"
+    own = _check_on(H2, "2026-12-01T10:01:20Z", "2026-12-01T10:06:00Z")
+    windows = reviewer_state.finished_windows(
+        comments, CODERABBIT, reviews=reviews, checks=[*checks, own]
+    )
+    assert (_LATE_F, "2026-12-01T10:06:00Z") in windows
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        pytest.param([], id="no earlier check"),
+        pytest.param(
+            [_check_on(H1, "2026-12-01T09:00:20Z", "2026-12-01T09:03:10Z")],
+            id="earlier check done before the review",
+        ),
+        pytest.param(
+            [_check_on(H2, "2026-12-01T09:59:00Z", None, "running")],
+            id="earlier check on another commit",
+        ),
+    ],
+)
+def test_a_review_with_no_earlier_run_in_flight_on_its_commit_still_counts(
+    earlier: list[Any],
+) -> None:
+    review = _review_on(H1, "2026-12-01T10:05:00Z")
+    result = reviewer_state.signal_outcome(
+        REQUEST, None, [review], earlier, CODERABBIT
+    )
+    assert result == SignalResult("finished", review["submitted_at"])
+
+
+def test_a_terminal_status_before_the_request_is_not_a_run_in_flight() -> None:
+    """A status has no completion time; only a pending one is still running."""
+    status = CheckEvent(H1, "status", "2026-12-01T09:00:30Z", None, "finished")
+    review = _review_on(H1, "2026-12-01T10:05:00Z")
+    result = reviewer_state.signal_outcome(
+        REQUEST, None, [review], [status], CODERABBIT
+    )
+    assert result == SignalResult("finished", review["submitted_at"])
+
+
 # --- verdict from GitHub data when no summary pattern matches ------------------
 
 _CLEAN_SUMMARY = "No actionable comments were generated in the recent review."

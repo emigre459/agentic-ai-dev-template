@@ -27,9 +27,11 @@ review with text; a ``check`` signal is the reviewer's check run on a PR commit
 off), so a reviewer that posts no "finished" reply still finishes. A request's signal
 window runs to the next request of either kind. When the earliest check in it ended
 failed or not reviewed, only reviews submitted before that check completed can finish
-the request. When another command's request is still unanswered just before this one,
-or another command's reply is in the window, signals don't decide and the request
-stays pending; re-posting the same command breaks the tie.
+the request. A review submitted while a check that started before the window was
+still running on its commit belongs to that earlier run, not this request. When
+another command's request is still unanswered just before this one, or another
+command's reply is in the window, signals don't decide and the request stays
+pending; re-posting the same command breaks the tie.
 
 Also returns ``rate_limit``: whether the reviewer refused the newest review request
 (trigger or final-review comment) for its rate limit, and when to retry. Such a
@@ -2061,6 +2063,17 @@ def _within(moment: str, start: str, end: str | None) -> bool:
     return start <= moment and (end is None or moment < end)
 
 
+def _running_at(check: CheckEvent, moment: str) -> bool:
+    """Return whether ``check`` had not completed by ``moment``.
+
+    A running check has no end yet; a check run ends at ``completed_at``. A terminal
+    status has no completion time, so it ends at its anchor (its creation).
+    """
+    if check.outcome == "running":
+        return True
+    return moment <= (check.completed_at or check.anchor)
+
+
 def signal_outcome(
     start: str,
     end: str | None,
@@ -2072,7 +2085,11 @@ def signal_outcome(
 
     With the ``review`` signal on, a live reviewer review submitted in the window
     whose body has text besides HTML comments and whitespace finished it (a review
-    holding only thread replies has none). Otherwise, with the ``check`` signal on,
+    holding only thread replies has none) -- unless a check event on the review's
+    commit was anchored before ``start`` and had not completed when the review was
+    submitted: that review came from the earlier run still in flight (the request
+    just before, or an auto-review on a push), and this request's own signals
+    decide instead. Otherwise, with the ``check`` signal on,
     the earliest check event anchored in the window decides: the request's own
     check starts within seconds, so a later one (an auto-review on a push) is other
     activity. A check that started in the window answers this request even when it
@@ -2111,6 +2128,9 @@ def signal_outcome(
     cutoff = None
     if first is not None and first.outcome in ("failed", "not_reviewed"):
         cutoff = first.completed_at or first.anchor
+    # A run that started before the window and was still going when a review landed
+    # (a request just before this one, an auto-review on a push) submitted it.
+    earlier = [c for c in checks if signals.check is not None and c.anchor < start]
     if signals.review:
         landed = [
             submitted
@@ -2120,6 +2140,10 @@ def signal_outcome(
             and _within(submitted := r.get("submitted_at") or "", start, end)
             and (cutoff is None or submitted <= cutoff)
             and _HTML_COMMENT.sub("", r.get("body") or "").strip()
+            and not any(
+                c.sha == r.get("commit_id") and _running_at(c, submitted)
+                for c in earlier
+            )
         ]
         if landed:
             return SignalResult("finished", min(landed))
