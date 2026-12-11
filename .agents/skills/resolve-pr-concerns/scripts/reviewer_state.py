@@ -2110,6 +2110,24 @@ def _running_at(check: CheckEvent, moment: str) -> bool:
     return moment <= (check.completed_at or check.anchor)
 
 
+def _follow_up(
+    skip: CheckEvent, cutoff: str, anchored: Sequence[CheckEvent]
+) -> CheckEvent | None:
+    """Return the earliest run on ``skip``'s commit that started after it ended.
+
+    Only a run that did not also skip or end neutral counts; ``None`` when there is
+    none, and the skip's cutoff stands.
+    """
+    later = [
+        c
+        for c in anchored
+        if c.sha == skip.sha
+        and c.anchor > cutoff
+        and c.outcome not in ("not_reviewed", "ignored")
+    ]
+    return min(later, key=lambda c: c.anchor) if later else None
+
+
 def signal_outcome(
     start: str,
     end: str | None,
@@ -2133,7 +2151,13 @@ def signal_outcome(
     ``not_reviewed`` or ``ignored`` (neutral), it closes the window to reviews:
     only one submitted by its completion (its anchor, for a status) can finish the
     request; a later one is another review's, and the check decides (an ignored
-    one leaves the request ``pending``).
+    one leaves the request ``pending``). One exception: when that earliest check is
+    ``not_reviewed`` or ``ignored`` and a later check anchored in the window on the
+    *same commit* started after it completed and did not also skip, that later run
+    is the request's own (something else, such as a draft marked ready, skipped
+    the head first). It decides instead, and a review on that commit submitted
+    while it ran also finishes the request. A ``failed`` check still closes the
+    window, and a run on another commit (a push) never reopens it.
 
     Parameters
     ----------
@@ -2163,8 +2187,14 @@ def signal_outcome(
     # A check that ended without reviewing (or neutral, ignored) closes the window: a
     # review after it is other activity (an auto-review on a later push).
     cutoff = None
+    follow_up = None
     if first is not None and first.outcome in ("failed", "not_reviewed", "ignored"):
         cutoff = first.completed_at or first.anchor
+        # Unless a run on the same commit follows a skip: another event (a draft
+        # marked ready) can skip the head just before the requested run reviews it.
+        if first.outcome != "failed":
+            follow_up = _follow_up(first, cutoff, anchored)
+    deciding = follow_up or first
     # A run that started before the window and was still going when a review landed
     # (a request just before this one, an auto-review on a push) submitted it.
     earlier = [c for c in checks if signals.check is not None and c.anchor < start]
@@ -2175,7 +2205,16 @@ def signal_outcome(
             if ((r.get("user") or {}).get("login")) in adapter.bot_logins
             and _live(r)
             and _within(submitted := r.get("submitted_at") or "", start, end)
-            and (cutoff is None or submitted <= cutoff)
+            and (
+                cutoff is None
+                or submitted <= cutoff
+                or (
+                    follow_up is not None
+                    and r.get("commit_id") == follow_up.sha
+                    and follow_up.anchor <= submitted
+                    and _running_at(follow_up, submitted)
+                )
+            )
             and _HTML_COMMENT.sub("", r.get("body") or "").strip()
             and not any(
                 c.sha == r.get("commit_id") and _running_at(c, submitted)
@@ -2184,8 +2223,12 @@ def signal_outcome(
         ]
         if landed:
             return SignalResult("finished", min(landed))
-    if first is not None and first.outcome in ("finished", "failed", "not_reviewed"):
-        return SignalResult(first.outcome, first.completed_at or first.anchor)
+    if deciding is not None and deciding.outcome in (
+        "finished",
+        "failed",
+        "not_reviewed",
+    ):
+        return SignalResult(deciding.outcome, deciding.completed_at or deciding.anchor)
     return SignalResult("pending", None)
 
 

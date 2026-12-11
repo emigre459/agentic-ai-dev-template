@@ -930,6 +930,77 @@ def test_a_terminal_status_before_the_request_is_not_a_run_in_flight() -> None:
     assert result == SignalResult("finished", review["submitted_at"])
 
 
+# --- a skip on the head does not shadow the run that reviewed it after ----------
+
+# Observed downstream: marking a draft PR ready for review just as the full review
+# was requested made the reviewer (auto-review off) post a check run on the head
+# that ended `skipped` at once; the full review then ran as a second check run on
+# the same head and submitted its review before that run completed.
+_SKIP_REQUEST = "2026-12-01T04:32:28Z"
+_SKIP = _check_on(H1, "2026-12-01T04:34:26Z", "2026-12-01T04:34:26Z", "not_reviewed")
+_RAN_AT = "2026-12-01T04:35:03Z"
+_RAN_DONE = "2026-12-01T04:47:55Z"
+_RAN = _check_on(H1, _RAN_AT, _RAN_DONE)
+_RAN_REVIEW = _review_on(H1, "2026-12-01T04:47:46Z")
+
+
+def test_a_skip_on_the_head_does_not_shadow_the_full_review_that_ran_after_it() -> None:
+    comments = [_command(_SKIP_REQUEST)]
+    assert _final(comments, [_RAN_REVIEW], [_SKIP, _RAN]) == "finished"
+    result = reviewer_state.signal_outcome(
+        _SKIP_REQUEST, None, [_RAN_REVIEW], [_SKIP, _RAN], CODERABBIT
+    )
+    assert result == SignalResult("finished", _RAN_REVIEW["submitted_at"])
+    windows = reviewer_state.finished_windows(
+        comments, CODERABBIT, reviews=[_RAN_REVIEW], checks=[_SKIP, _RAN]
+    )
+    assert windows == [(_SKIP_REQUEST, _RAN_REVIEW["submitted_at"])]
+
+
+def test_the_review_finishes_the_request_while_its_run_is_still_going() -> None:
+    running = _check_on(H1, _RAN_AT, None, "running")
+    comments = [_command(_SKIP_REQUEST)]
+    assert _final(comments, [_RAN_REVIEW], [_SKIP, running]) == "finished"
+
+
+def test_a_skip_then_a_run_still_going_on_the_head_is_pending_not_failed() -> None:
+    running = _check_on(H1, _RAN_AT, None, "running")
+    assert _final([_command(_SKIP_REQUEST)], [], [_SKIP, running]) == "pending"
+
+
+def test_a_skip_then_a_run_that_failed_on_the_head_reads_failed() -> None:
+    failed = _check_on(H1, _RAN_AT, _RAN_DONE, "failed")
+    assert _final([_command(_SKIP_REQUEST)], [], [_SKIP, failed]) == "failed"
+
+
+def test_a_run_and_review_on_a_later_push_do_not_finish_a_skipped_request() -> None:
+    """The skip on H1 still closes the window to H2's auto-review on a push."""
+    on_push = _check_on(H2, _RAN_AT, _RAN_DONE)
+    push_review = _review_on(H2, "2026-12-01T04:47:46Z")
+    comments = [_command(_SKIP_REQUEST)]
+    assert _final(comments, [push_review], [_SKIP, on_push]) == "failed"
+    windows = reviewer_state.finished_windows(
+        comments, CODERABBIT, reviews=[push_review], checks=[_SKIP, on_push]
+    )
+    assert windows == []
+
+
+def test_a_failed_check_still_closes_the_window_to_a_later_run_on_its_head() -> None:
+    failed = _check_on(H1, "2026-12-01T04:34:26Z", "2026-12-01T04:34:26Z", "failed")
+    comments = [_command(_SKIP_REQUEST)]
+    assert _final(comments, [_RAN_REVIEW], [failed, _RAN]) == "failed"
+
+
+def test_a_run_that_started_before_the_skip_completed_does_not_reopen_it() -> None:
+    """Only a run that starts after the skip ends follows it on the head."""
+    slow_skip = _check_on(
+        H1, "2026-12-01T04:34:26Z", "2026-12-01T04:40:00Z", "not_reviewed"
+    )
+    assert _final([_command(_SKIP_REQUEST)], [_RAN_REVIEW], [slow_skip, _RAN]) == (
+        "failed"
+    )
+
+
 # --- verdict from GitHub data when no summary pattern matches ------------------
 
 _CLEAN_SUMMARY = "No actionable comments were generated in the recent review."
