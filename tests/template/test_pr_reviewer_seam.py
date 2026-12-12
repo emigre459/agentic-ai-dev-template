@@ -540,7 +540,7 @@ _BUILD_STACK_REF = _SKILLS / "build-from-issue" / "references" / "stacked-prs.md
         "references/stacked-prs.md",
         "gh stack --help",
         # Step 12: merge-ready is a report built from actual check results.
-        "wait_for_pr_checks.py",
+        "`gh pr checks`",
         "one-off",
         # Canonical-ahead items that must survive the port.
         "There is no changelog step",
