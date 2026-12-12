@@ -169,7 +169,7 @@ owns test verification and the cleanup checks, but its push/PR option is not tak
 `gh stack push` pushes the layers and `gh stack submit` opens their PRs.
 
 1. **Local gate.** The full `make pr_check` through the single-flight lock,
-   `python3 <resolve-pr-concerns skill dir>/scripts/single_flight.py suite -- make pr_check`, on the **top** layer (it contains every layer's
+   `python3 <skill-dir>/scripts/single_flight.py suite -- make pr_check`, on the **top** layer (it contains every layer's
    change) must exit 0, plus `make lint` on each lower layer, bottom-up
    (`gh stack bottom`, then `gh stack up`). A full suite per layer is redundant, and
    several at once can exhaust a laptop. A red check is a TDD RED on the layer that
