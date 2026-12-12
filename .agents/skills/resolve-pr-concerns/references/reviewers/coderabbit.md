@@ -310,6 +310,15 @@ prose names no vendor; read this file before interpreting a review when
   empty one only holds thread replies). Per CodeRabbit's docs a skipped review ends
   the check `skipped` and a rate-limited one `neutral` (ignored here: the
   rate-limit fields speak). A reply that matches a v1 pattern still decides first.
+- **(observed)** With auto-review off, marking a draft PR ready for review posts a
+  `CodeRabbit` check run on the head that ends `skipped` ("Review skipped:
+  automatic reviews are disabled") within seconds. Done just as a full review is
+  requested, that skip is the request's earliest check; the full review then runs
+  as a second check run on the same head. The skip closes the request's window to
+  later reviews, except to a run on the same commit that starts after the skip
+  ends: that run (and a review it submits) decides, so the request reads
+  `finished`, not `failed`. A run or review on another commit (a push) still
+  doesn't.
 - Reading check runs needs `checks: read` on the gate workflow. Without it a clean
   full review stays `pending` until the workflow gains it (see the README).
 
