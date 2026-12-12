@@ -1,6 +1,6 @@
 """Pin plan-issues' application of the drainable-epic rules (#115).
 
-`clean-up-kanban` §1a and §1b define the epic child cap, its recorded override
+`references/kanban-conventions.md` §1a and §1b define the epic child cap, its recorded override
 and the definition-of-done (DoD) card; `plan-issues` is where epics are created
 and cards nested, so it stops at the cap and creates and wires the DoD card.
 """
@@ -197,6 +197,11 @@ def test_rehomed_card_moves_with_replace_parent() -> None:
 
 def test_old_dod_readback_fails_hard() -> None:
     assert "fail hard" in _rehome_paragraph().lower()
+
+
+def test_cap_cites_this_skills_own_conventions() -> None:
+    """The cap rule points at plan-issues' own copy of the board rules (#124)."""
+    assert "`references/kanban-conventions.md` §1a" in _phase("3")
 
 
 def test_plan_issues_rehome_needs_no_other_skill() -> None:

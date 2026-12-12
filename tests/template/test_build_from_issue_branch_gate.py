@@ -1,7 +1,7 @@
 """Guard build-from-issue's branch-name gate (Step 1a).
 
 The skill states the ``{issue-number}-{kebab-case}`` convention, and tooling keys off
-it: Step 0's in-flight map (remote ``{number}-*`` branches, clean-up-kanban §7) and
+it: Step 0's in-flight map (remote ``{number}-*`` branches, ``references/kanban-conventions.md`` §7) and
 any repo script that parses the leading issue number. Launchers name branches their
 own way (``issue-2840``, ``<user>/<slug>``, ``worktree-<name>``), so Step 1a renames a
 non-matching branch before the first commit. The pattern is repo-specific, so it

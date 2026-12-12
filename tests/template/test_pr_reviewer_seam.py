@@ -550,7 +550,7 @@ _BUILD_STACK_REF = _SKILLS / "build-from-issue" / "references" / "stacked-prs.md
         "DIRTY",
         "[Other tracks ready next:",
         ".agents/rules/shared/push-every-commit.md",
-        ".agents/skills/clean-up-kanban/SKILL.md",
+        "references/kanban-conventions.md",
         ".agents/rules/shared/checkpoint-commits.md",
     ],
 )
