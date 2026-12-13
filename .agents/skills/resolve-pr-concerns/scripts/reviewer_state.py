@@ -1106,6 +1106,20 @@ def review_comment_counts(
     return counts
 
 
+def _commented(
+    reviews: Iterable[Mapping[str, Any]], comment_counts: Mapping[int, int] | None
+) -> int:
+    """Return the top-level review comments ``reviews`` submitted.
+
+    Only real reviews (with a ``commit_id``) count: an issue comment shaped by
+    ``_comment_as_review`` has no review comments, whatever its id.
+    """
+    counts = comment_counts or {}
+    return sum(
+        counts.get(r.get("id"), 0) for r in reviews if r.get("commit_id") is not None
+    )
+
+
 def review_verdict(
     reviews: Iterable[Mapping[str, Any]],
     head_sha: str | None,
@@ -1115,11 +1129,12 @@ def review_verdict(
 ) -> tuple[str, int]:
     """Return (verdict, finding_count) for the newest reviewer summary on head_sha.
 
-    A summary carrying a verdict decides. Without one, the top-level review comments
-    of the reviewer's other reviews on ``head_sha`` (``comment_counts``) decide when
-    there are any: ``findings`` with their count, inside a finished window or not --
-    a review in a format the adapter doesn't recognise still states its findings
-    there. Otherwise a reviewer review or summary on ``head_sha`` that carries no
+    A summary carrying a verdict decides -- except that a clean one gives way to the
+    top-level review comments of reviews submitted after it. Without one, the
+    top-level review comments of the reviewer's other reviews on ``head_sha``
+    (``comment_counts``) decide when there are any: ``findings`` with their count,
+    inside a finished window or not -- a review in a format the adapter doesn't
+    recognise still states its findings there. Otherwise a reviewer review or summary on ``head_sha`` that carries no
     verdict (an empty-body or nitpick-only review; a summary naming ``head_sha`` as
     reviewed) passes only inside one of ``windows`` -- see ``finished_windows``.
     Outside them it proves nothing: the reviewer also posts empty reviews to hold
@@ -1150,19 +1165,21 @@ def review_verdict(
     on_head = _bot_reviews_on_head(reviews, head_sha, adapter)
     candidates = [r for r in on_head if _is_summary(r.get("body") or "", adapter)]
     if not candidates:
-        counts = comment_counts or {}
-        commented = sum(
-            counts.get(r.get("id"), 0)
-            for r in on_head
-            if r.get("commit_id") is not None
-        )
+        commented = _commented(on_head, comment_counts)
         if commented > 0:
             return ("findings", commented)
         return ("pass", 0) if _in_a_window(on_head, windows) else ("none", 0)
     newest = max(candidates, key=lambda r: r.get("submitted_at") or "")
     body = newest.get("body") or ""
     if adapter.clean_pattern.search(body):
-        return ("pass", 0)
+        # A later review in a format the adapter can't read still states findings
+        # in its comments: a clean summary before it doesn't make them pass.
+        after = newest.get("submitted_at") or ""
+        later = _commented(
+            [r for r in on_head if (r.get("submitted_at") or "") > after],
+            comment_counts,
+        )
+        return ("findings", later) if later > 0 else ("pass", 0)
     match = adapter.findings_pattern.search(body)
     if match:
         return ("findings", int(match.group(1)))

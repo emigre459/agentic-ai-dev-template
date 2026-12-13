@@ -446,3 +446,45 @@ def test_finished_windows_without_review_signal() -> None:
         )
         == []
     )
+
+
+# --- review follow-ups ---------------------------------------------------------------
+
+# One per-file entry whose label counts two findings: each ends in its own marker.
+TWO_UNDER_ONE_SUMMARY = (
+    _HEAD
+    + f"<details>\n<summary>{_ICON} Additional comments: 2</summary><blockquote>\n"
+    + "<details>\n<summary>docs/a.json: 2</summary><blockquote>\n\n"
+    + "`1-2`: **Finding A.**\n\n<!-- cr-comment:v1:aa11 -->\n\n"
+    + "`5-6`: **Finding B.**\n\n<!-- cr-comment:v1:bb22 -->\n\n"
+    + "</blockquote></details>\n</blockquote></details>\n"
+    + _TAIL
+)
+
+
+def test_two_entries_under_one_summary_are_two_findings() -> None:
+    texts = [f["text"] for f in _unthreaded(TWO_UNDER_ONE_SUMMARY)]
+    assert len(texts) == 2
+    assert "Finding A." in texts[0] and "Finding B." not in texts[0]
+    assert "Finding B." in texts[1] and "Finding A." not in texts[1]
+
+
+_CLEAN = "No actionable comments were generated in the recent review."
+
+
+def test_a_later_commented_review_overrides_an_older_clean_summary() -> None:
+    clean = _rabbit(_CLEAN, review_id=1, submitted="2026-12-01T10:01:00Z")
+    later = _rabbit(_NITPICK, review_id=2, submitted="2026-12-01T10:05:00Z")
+    assert _verdict([clean, later], comment_counts={2: 3}) == ("findings", 3)
+
+
+def test_an_older_commented_review_does_not_override_a_newer_clean_summary() -> None:
+    older = _rabbit(_NITPICK, review_id=2, submitted="2026-12-01T10:01:00Z")
+    clean = _rabbit(_CLEAN, review_id=1, submitted="2026-12-01T10:05:00Z")
+    assert _verdict([older, clean], comment_counts={2: 3}) == ("pass", 0)
+
+
+def test_a_later_commented_review_leaves_a_findings_summary_alone() -> None:
+    summary = _rabbit(INLINE_WITH_ROWS, review_id=1, submitted="2026-12-01T10:01:00Z")
+    later = _rabbit(_NITPICK, review_id=2, submitted="2026-12-01T10:05:00Z")
+    assert _verdict([summary, later], comment_counts={2: 3}) == ("findings", 2)
