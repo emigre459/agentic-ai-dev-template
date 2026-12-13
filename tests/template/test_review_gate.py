@@ -110,6 +110,22 @@ def test_unreviewed_head_fails_naming_the_trigger() -> None:
     assert "`@coderabbitai review`" in description
 
 
+def test_no_verdict_and_nothing_running_on_a_new_head_fails() -> None:
+    """The state collect_state gives a head with no status yet: no carried verdict,
+    nothing running. The gate asks for the trigger rather than posting success."""
+    state, description = gate_status(
+        _state(
+            verdict="none",
+            review_running=False,
+            incremental_review_on_head=False,
+            verdict_carried_from=None,
+            needs_trigger=True,
+        )
+    )
+    assert state == "failure"
+    assert "`@coderabbitai review`" in description
+
+
 def test_a_running_review_is_pending_not_failed() -> None:
     """The reviewer is reviewing this head; its reply edit re-runs the gate."""
     state, description = gate_status(_state(verdict="none", review_running=True))

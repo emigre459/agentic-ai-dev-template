@@ -2162,6 +2162,21 @@ def test_synthetic_collect_state_a_trigger_older_than_the_head_is_not_running(
     assert state["needs_trigger"] is True
 
 
+def test_synthetic_no_carry_before_the_head_has_a_status(monkeypatch: Any) -> None:
+    """Commit before the trigger, push after it: with no status yet, the trigger
+    can't be placed, so the old verdict must not carry (the transient green)."""
+    state = _state_as_of(monkeypatch, "11:40:00", HEAD_NO_CHANGES, statuses=[])
+    assert state["incremental_review_on_head"] is False
+    assert state["verdict"] == "none"
+    assert state["verdict_carried_from"] is None
+    assert state["needs_trigger"] is True
+
+
+def test_synthetic_a_running_review_needs_a_head_status_too(monkeypatch: Any) -> None:
+    state = _state_as_of(monkeypatch, "11:29:00", HEAD_NO_CHANGES, statuses=[])
+    assert state["review_running"] is False
+
+
 def test_synthetic_collect_state_case_4_passes_the_reviewed_head(
     monkeypatch: Any,
 ) -> None:
@@ -2367,7 +2382,13 @@ def test_carry_forward_skips_an_earlier_commit_with_no_verdict(
     monkeypatch.setattr(
         reviewer_state,
         "_gh_json",
-        _fake_gh_timeline(comments, reviews, c, "2026-01-15T10:15:00Z", []),
+        _fake_gh_timeline(
+            comments,
+            reviews,
+            c,
+            "2026-01-15T10:15:00Z",
+            [{"created_at": "2026-01-15T10:16:00Z", "context": "review-gate"}],
+        ),
     )
     state = reviewer_state.collect_state("owner/repo", 1, CODERABBIT_PR)
     assert state["incremental_review_outcome"] == "no_changes"

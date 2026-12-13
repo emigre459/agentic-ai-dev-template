@@ -344,6 +344,7 @@ def _fake_gh(
     has_previous: bool = False,
     calls: list[str] | None = None,
     blobs: dict[str, str] | None = None,
+    statuses: list[dict[str, Any]] | None = None,
 ) -> Any:
     def _gh_json(args: list[str]) -> Any:
         joined = " ".join(args)
@@ -379,7 +380,7 @@ def _fake_gh(
         if joined.endswith("/comments --paginate"):
             return comments or []
         if "/statuses" in joined:
-            return []
+            return statuses or []
         raise AssertionError(f"unexpected gh call: {args}")
 
     return _gh_json
@@ -776,6 +777,8 @@ _NO_CHANGES_REPLY = (
     "<!-- This is an auto-generated reply by CodeRabbit -->\n"
     "CodeRabbit is an incremental review system ... No files to review."
 )
+# The gate posts a status on the new head right after the push, before the trigger.
+_HEAD_STATUS = [{"created_at": "2026-09-30T23:01:00Z", "context": "review-gate"}]
 _NO_CHANGES_EXCHANGE = [
     {
         "body": "@coderabbitai review",
@@ -799,6 +802,7 @@ def test_no_changes_carry_reports_its_source(monkeypatch: Any) -> None:
         comments=_NO_CHANGES_EXCHANGE,
         events=[],
         compares={},
+        statuses=_HEAD_STATUS,
         calls=calls,
     )
     assert state["incremental_review_outcome"] == "no_changes"
@@ -832,6 +836,7 @@ def test_a_carried_no_changes_reply_spends_no_round(monkeypatch: Any) -> None:
         comments=_NO_CHANGES_EXCHANGE,
         events=[],
         compares={},
+        statuses=_HEAD_STATUS,
     )
     assert state["verdict_carry_reason"] == "no_changes"
     assert state["round_budget"]["incremental_before_final"]["used"] == 0
@@ -851,6 +856,7 @@ def test_a_no_changes_carry_ignores_reviews_after_the_reply(monkeypatch: Any) ->
         comments=_NO_CHANGES_EXCHANGE,
         events=[],
         compares={},
+        statuses=_HEAD_STATUS,
     )
     assert state["verdict_carried_from"] == R
     assert state["verdict_carry_reason"] == "no_changes"

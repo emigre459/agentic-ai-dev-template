@@ -3234,14 +3234,19 @@ def collect_state(
     # push's: a commit made, then a trigger posted, then the push, would read as
     # "requested after the head". The head's first commit status is posted after the
     # push (the review gate posts one on every push), so the later of the two bounds
-    # it. Only a reviewer whose replies are tracked needs it.
+    # it. Only a reviewer whose replies are tracked needs it. On the gate's first
+    # read of a new head there is no status yet, so the commit time alone would
+    # place an earlier trigger on the head; with none, timing can't place the
+    # request and only a verdict review of the head can (below).
     first_status = ""
+    no_head_status = False
     if adapter.incremental_review_done_pattern is not None:
         statuses = (
             _gh_json(["api", f"repos/{repo}/commits/{head_sha}/statuses", "--paginate"])
             or []
         )
         first_status = min((st.get("created_at") or "" for st in statuses), default="")
+        no_head_status = not statuses
     head_at = max(committed_at, first_status)
     checks, check_signal = fetch_check_events(
         repo,
@@ -3282,7 +3287,7 @@ def collect_state(
     # Not a verdict-less one: those also hold thread replies.
     requested = incremental.requested_at
     on_head = requested is not None and (
-        requested >= head_at
+        (not no_head_status and requested >= head_at)
         or bool(_verdict_review_since(raw_reviews, head_sha, requested, adapter))
     )
     carried_from: str | None = None
