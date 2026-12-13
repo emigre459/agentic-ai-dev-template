@@ -103,10 +103,12 @@ If the default branch has a CODEOWNERS file (`.github/CODEOWNERS`, `CODEOWNERS` 
 `docs/CODEOWNERS`), `review-gate` also fails while a changed path's owner hasn't
 approved the head (`@<owner> must approve: …`), whatever Bugbot's verdict. It resolves
 user logins only: a CODEOWNERS line naming a team (`@org/team`) or an email owner,
-alone or beside users, is skipped by this gate (as is a line with `!`, `[...]` or `\`
-in its pattern) and its paths are left to GitHub's own "Require review from Code
-Owners" rule, so turn that rule on if you rely on team owners. Without a CODEOWNERS
-file, or with one naming no user owner, the ownership half does nothing.
+alone or beside users, is skipped by this gate and its paths are left to GitHub's own
+"Require review from Code Owners" rule, so turn that rule on if you rely on team
+owners. A line GitHub itself skips (an unescaped `[` or `]`, a bad `\` escape, `***`,
+a malformed owner) is ignored as GitHub ignores it, so an earlier line gates its
+paths. Without a CODEOWNERS file, or with one naming no user owner, the ownership half
+does nothing.
 
 ## Threads
 

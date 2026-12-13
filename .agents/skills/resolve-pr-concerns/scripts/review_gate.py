@@ -30,8 +30,8 @@ passes as "docs-only: no review required" without a reviewer verdict. The templa
 ships no such file, so with it absent no PR is docs-only; a malformed file or a
 capped file list fails closed the same way. CODEOWNERS alone turns the status on:
 with no reviewer configured (``"active": null``) the status is the ownership half
-only. A CODEOWNERS file that names no user owner (empty, or only team, email or
-unsupported-syntax lines, which ``path_owners`` skips) counts as no file. With
+only. A CODEOWNERS file that names no user owner (empty, or only team or email
+lines, which ``path_owners`` skips, or lines GitHub skips) counts as no file. With
 neither, nothing is posted. Run by
 ``.github/workflows/review-gate.yml`` from the default branch's checkout, never from
 PR code, so a PR can't loosen the CODEOWNERS that gates it.

@@ -27,7 +27,9 @@ users gets an ownerless line rather than those users as owners. Stdlib only:
 
 Not modelled: GitHub's ``?`` matches one byte, so it misses a multi-byte character
 that ours matches; and GitHub's escaped brackets also match a path that contains the
-backslashes themselves, which ours don't.
+backslashes themselves, which ours don't. Enterprise Managed User logins
+(``@handle_shortcode``) aren't recognized, so such a line is dropped and an earlier
+rule gates its paths.
 """
 
 from __future__ import annotations
