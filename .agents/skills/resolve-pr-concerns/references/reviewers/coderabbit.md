@@ -318,10 +318,11 @@ prose names no vendor; read this file before interpreting a review when
   later reviews, except to a run on the same commit that starts once the skip
   ends (the same second counts): that run (and a review it submits) decides, so
   the request reads that run's outcome (`finished`, `failed`, or `pending` while
-  it runs) instead of the skip's. Only a skip opens this exception: a neutral
-  (rate-limited) first check leaves the request `pending`, and the rate-limit
-  fields drive the retry. A run or review on another commit (a push) still
-  doesn't reopen the window.
+  it runs) instead of the skip's. Only a skip opens this exception: a first
+  check that ends `neutral` leaves the request `pending`. The passing "Review
+  rate limited" check matches `not_reviewed_pattern`, so it is a skip, and the
+  rate-limit fields drive the retry. A run or review on another commit (a push)
+  still doesn't reopen the window.
 - Reading check runs needs `checks: read` on the gate workflow. Without it a clean
   full review stays `pending` until the workflow gains it (see the README).
 
@@ -349,10 +350,13 @@ prose names no vendor; read this file before interpreting a review when
   submitted. The review's REST comments are complete at submission.
 - Two vendor-neutral rules in `reviewer_state.py` cover any layout the adapter
   doesn't yet read:
-  - a bot review that isn't a summary but carries top-level review comments reads
-    `findings`, counted from those comments (replies don't count), and a clean
-    summary on the head gives way to the comments of such a review submitted
-    after it;
+  - with no summary on the head, bot reviews that carry top-level review comments
+    read `findings`: the count is the sum of those comments across every bot
+    review on the head, resolved threads included (replies don't count). A
+    summary with a findings count decides instead. A clean summary gives way to
+    any bot review on the head submitted after it (in the same second too; for a
+    walkthrough edited in place, after it was first posted) that has top-level
+    comments or unthreaded findings in its body, counting both;
   - such a review with no comments can't vouch for itself: its own `review`
     completion signal says the head was reviewed (so its threads and unthreaded
     findings count), but only a done reply or a finished `CodeRabbit` check run

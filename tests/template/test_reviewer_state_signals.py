@@ -1013,11 +1013,11 @@ _NEUTRAL = _check_on(H1, "2026-12-01T04:34:26Z", "2026-12-01T04:34:26Z", "ignore
 
 
 @pytest.mark.parametrize("outcome", ["failed", "finished"])
-def test_a_neutral_first_check_then_a_run_on_the_head_is_pending(outcome: str) -> None:
+def test_a_neutral_first_check_closes_the_window_to_a_later_run(outcome: str) -> None:
     """Only a skip opens the follow-up exception.
 
-    A neutral (rate-limited) check leaves the request pending, as before #160, and
-    the rate-limit fields drive the retry.
+    A check that ends neutral leaves the request pending, as before #160. (A passing
+    "Review rate limited" check matches ``not_reviewed_pattern``: it is a skip.)
     """
     later = _check_on(H1, _RAN_AT, _RAN_DONE, outcome)
     comments = [_command(_SKIP_REQUEST)]
