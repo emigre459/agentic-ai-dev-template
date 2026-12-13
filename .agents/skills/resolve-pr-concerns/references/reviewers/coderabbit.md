@@ -350,7 +350,9 @@ prose names no vendor; read this file before interpreting a review when
 - Two vendor-neutral rules in `reviewer_state.py` cover any layout the adapter
   doesn't yet read:
   - a bot review that isn't a summary but carries top-level review comments reads
-    `findings`, counted from those comments (replies don't count);
+    `findings`, counted from those comments (replies don't count), and a clean
+    summary on the head gives way to the comments of such a review submitted
+    after it;
   - such a review with no comments can't vouch for itself: its own `review`
     completion signal says the head was reviewed (so its threads and unthreaded
     findings count), but only a done reply or a finished `CodeRabbit` check run
