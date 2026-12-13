@@ -370,3 +370,79 @@ def test_collect_state_reads_review_comments(monkeypatch: Any) -> None:
     state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
     assert state["verdict"] == "findings"
     assert state["reported_finding_count"] == 1
+
+
+# --- a review can't vouch for itself ----------------------------------------------
+
+
+def _state(monkeypatch: Any, fake: Any) -> dict[str, Any]:
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    return reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+
+
+def test_unreadable_review_without_comments_cannot_vouch_for_itself(
+    monkeypatch: Any,
+) -> None:
+    """Only the review's own `review` signal says it finished: that proves nothing."""
+    state = _state(monkeypatch, _gh_fake([_on_head(_NITPICK)]))
+    assert (state["verdict"], state["reported_finding_count"]) == ("none", 0)
+
+
+def test_unreadable_review_passes_with_a_finished_check(monkeypatch: Any) -> None:
+    state = _state(monkeypatch, _gh_fake([_on_head(_NITPICK)], checks=[_check_run()]))
+    assert (state["verdict"], state["reported_finding_count"]) == ("pass", 0)
+
+
+def test_unreadable_review_passes_with_a_done_reply(monkeypatch: Any) -> None:
+    reply = {
+        "body": "<!-- This is an auto-generated reply by CodeRabbit -->\n"
+        "Full review finished.",
+        "user": {"login": "coderabbitai[bot]"},
+        "created_at": "2026-12-01T10:00:08Z",
+        "updated_at": "2026-12-01T10:06:00Z",
+    }
+    fake = _gh_fake([_on_head(_NITPICK)])
+    base = fake
+
+    def with_reply(args: list[str]) -> Any:
+        result = base(args)
+        if any(a.endswith("/comments") for a in args) and not any(
+            a.endswith("/pulls/7/comments") for a in args
+        ):
+            return [*result, reply]
+        return result
+
+    state = _state(monkeypatch, with_reply)
+    assert (state["verdict"], state["reported_finding_count"]) == ("pass", 0)
+
+
+def test_rows_only_review_reads_findings_before_checks_read(monkeypatch: Any) -> None:
+    """Its own signal may say it was reviewed; its unthreaded findings decide."""
+    fake = _gh_fake(
+        [_on_head(ROWS_AND_ADDITIONAL_ONLY)],
+        refuse="HTTP 403: Resource not accessible by integration",
+    )
+    state = _state(monkeypatch, fake)
+    assert (state["verdict"], state["reported_finding_count"]) == ("findings", 3)
+    assert len(state["unthreaded_findings"]) == 3
+
+
+def test_finished_windows_without_review_signal() -> None:
+    comments = [
+        {
+            "body": "@coderabbitai full review",
+            "user": {"login": "a-human"},
+            "created_at": _REQUEST,
+            "updated_at": _REQUEST,
+        }
+    ]
+    reviews = [_on_head(_NITPICK)]
+    assert reviewer_state.finished_windows(comments, CODERABBIT, reviews=reviews) == [
+        (_REQUEST, _SUBMITTED)
+    ]
+    assert (
+        reviewer_state.finished_windows(
+            comments, CODERABBIT, reviews=reviews, review_signal=False
+        )
+        == []
+    )

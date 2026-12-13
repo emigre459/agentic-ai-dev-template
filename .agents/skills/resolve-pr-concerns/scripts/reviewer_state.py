@@ -2438,6 +2438,7 @@ def finished_windows(
     *,
     reviews: Sequence[Mapping[str, Any]] = (),
     checks: Sequence[CheckEvent] = (),
+    review_signal: bool = True,
 ) -> list[tuple[str, str]]:
     """Return ``(request, reply's last edit)`` for every review request that finished.
 
@@ -2460,6 +2461,11 @@ def finished_windows(
         PR reviews, for the ``review`` completion signal.
     checks : Sequence[CheckEvent]
         The reviewer's check events, for the ``check`` completion signal.
+    review_signal : bool
+        ``False`` computes the windows as if the adapter's ``review`` completion
+        signal were off: only replies and check events open one. Those are the
+        windows that may vouch for a ``pass``, since a review can't vouch for
+        itself.
 
     Returns
     -------
@@ -2467,6 +2473,10 @@ def finished_windows(
         ``(request time, end time)`` pairs, the end being the done reply's last
         edit (or the signal's completion) or the next request, whichever is earlier.
     """
+    if not review_signal and adapter.completion_signals.review:
+        adapter = adapter._replace(
+            completion_signals=adapter.completion_signals._replace(review=False)
+        )
     ordered = sorted(comments, key=_created)
     commands = [
         (command, done)
@@ -3302,10 +3312,20 @@ def collect_state(
         comments, adapter, raw_reviews, head_sha, checks
     )
     windows = finished_windows(comments, adapter, reviews=raw_reviews, checks=checks)
+    # A review can't vouch for itself: only a reply or a check event may turn a
+    # head the adapter can't read into a ``pass``. Every window still says the head
+    # was reviewed, so its threads and unthreaded findings count either way.
+    vouching = (
+        finished_windows(
+            comments, adapter, reviews=raw_reviews, checks=checks, review_signal=False
+        )
+        if adapter.completion_signals.review
+        else windows
+    )
     findings = open_findings(threads, adapter)
     unthreaded = unthreaded_findings(raw_reviews, comments, head_sha, adapter)
 
-    verdict, count = review_verdict(reviews, head_sha, adapter, windows, commented)
+    verdict, count = review_verdict(reviews, head_sha, adapter, vouching, commented)
     if (
         adapter.completion_signals != NO_SIGNALS
         and verdict in ("none", "pass")
@@ -3316,6 +3336,10 @@ def collect_state(
         # newer layout carries no count): its open threads are the verdict. Only
         # with completion signals on: ``[]`` keeps the pre-#156 verdict.
         verdict, count = thread_verdict(len(findings) + len(unthreaded))
+        if verdict == "pass" and not head_reviewed_without_summary(
+            reviews, head_sha, adapter, vouching, checks
+        ):
+            verdict, count = "none", 0
     # A trigger older than the head asked about an earlier commit, so its answer
     # (running, or "no changes") says nothing about this head. A verdict-bearing
     # reviewer review of this head posted after the request also proves the request
@@ -3335,7 +3359,7 @@ def collect_state(
             reviews,
             head_sha,
             adapter,
-            windows,
+            vouching,
             before=incremental.replied_at or "",
             comment_counts=commented,
         )
@@ -3346,7 +3370,7 @@ def collect_state(
         # A rebase or a merge from the base gave the head a new SHA but not a new
         # diff, so the newest verdict still describes it.
         source = carry_source(
-            reviews, head_sha, adapter, windows, comment_counts=commented
+            reviews, head_sha, adapter, vouching, comment_counts=commented
         )
         if source is not None and _same_patch_carry(repo, pr, head_sha, source):
             verdict, count = source.verdict, source.finding_count
