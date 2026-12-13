@@ -2163,8 +2163,11 @@ def test_synthetic_collect_state_a_trigger_older_than_the_head_is_not_running(
 
 
 def test_synthetic_no_carry_before_the_head_has_a_status(monkeypatch: Any) -> None:
-    """Commit before the trigger, push after it: with no status yet, the trigger
-    can't be placed, so the old verdict must not carry (the transient green)."""
+    """Commit before the trigger, push after it: no status yet means no carry.
+
+    With no status the trigger can't be placed, so the old verdict must not carry
+    (the transient green).
+    """
     state = _state_as_of(monkeypatch, "11:40:00", HEAD_NO_CHANGES, statuses=[])
     assert state["incremental_review_on_head"] is False
     assert state["verdict"] == "none"
@@ -2175,6 +2178,20 @@ def test_synthetic_no_carry_before_the_head_has_a_status(monkeypatch: Any) -> No
 def test_synthetic_a_running_review_needs_a_head_status_too(monkeypatch: Any) -> None:
     state = _state_as_of(monkeypatch, "11:29:00", HEAD_NO_CHANGES, statuses=[])
     assert state["review_running"] is False
+    assert state["needs_trigger"] is True
+
+
+def test_a_verdict_review_of_the_head_is_on_head_without_a_status(
+    monkeypatch: Any,
+) -> None:
+    """The no-status escape arm.
+
+    A verdict-bearing review of the head after the trigger proves the request
+    reached it, whatever the missing status says.
+    """
+    state = _state_as_of(monkeypatch, "12:15:00", HEAD_NO_CHANGES, statuses=[])
+    assert state["head_first_status_at"] is None
+    assert state["incremental_review_on_head"] is True
 
 
 def test_synthetic_collect_state_case_4_passes_the_reviewed_head(
@@ -2524,11 +2541,16 @@ def test_the_threads_query_pages_with_a_cursor() -> None:
 def test_collect_state_reads_the_101st_thread(monkeypatch: Any) -> None:
     """A finding past the first 100 threads is still an open finding."""
     resolved = [_thread(True) for _ in range(100)]
-    pages = [_threads_page(resolved), _threads_page([_thread(False)])]
+    later = _threads_page([_thread(False)])
+    pull = later["data"]["repository"]["pullRequest"]
+    pull["headRefOid"], pull["mergeStateStatus"] = "other456", "DIRTY"
+    pages = [_threads_page(resolved), later]
     calls: list[list[str]] = []
     monkeypatch.setattr(reviewer_state, "_gh_json", _paged_gh(pages, calls))
     state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
     assert "--paginate" in calls[0]
+    assert state["head_sha"] == "abc123"
+    assert state["merge_state_status"] == "CLEAN"
     assert len(state["open_findings"]) == 1
     assert state["unresolved_thread_total"] == 1
 

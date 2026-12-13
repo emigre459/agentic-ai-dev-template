@@ -111,8 +111,11 @@ def test_unreviewed_head_fails_naming_the_trigger() -> None:
 
 
 def test_no_verdict_and_nothing_running_on_a_new_head_fails() -> None:
-    """The state collect_state gives a head with no status yet: no carried verdict,
-    nothing running. The gate asks for the trigger rather than posting success."""
+    """The state collect_state gives a head with no status yet.
+
+    No carried verdict, nothing running: the gate asks for the trigger rather than
+    posting success.
+    """
     state, description = gate_status(
         _state(
             verdict="none",

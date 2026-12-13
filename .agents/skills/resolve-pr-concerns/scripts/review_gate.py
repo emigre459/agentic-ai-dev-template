@@ -811,7 +811,8 @@ def _want(
     docs_only = _docs_only(repo, pr, head_sha)
     if docs_only is not None:
         return head_sha, docs_only
-    # Rules are read only when they decide something: an open reviewer thread.
+    # Rules are read whenever open findings exist, and only then: with none there
+    # is nothing for them to decide.
     enforced = bool(state.get("open_findings") and _threads_enforced(repo))
     return head_sha, gate_status(state, threads_enforced=enforced)
 

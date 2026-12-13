@@ -387,3 +387,21 @@ def test_a_later_owned_line_takes_back_a_file_in_an_open_tree() -> None:
 def test_the_policy_names_no_other_owner() -> None:
     """A second owner would be auto-requested as a reviewer on every matching PR."""
     assert {o for rule in _MAINTAINER_RULES for o in rule.owners} == {"octocat"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["a\\", "!", "!\\", "\\", "foo\\\tbar @x"],
+)
+def test_hostile_lines_never_raise(line: str) -> None:
+    rules = path_owners.parse_codeowners(f"{line}\n")
+    assert isinstance(rules, list)
+    path_owners.owners_for(rules, "x")
+
+
+def test_an_escaped_tab_in_a_pattern_matches_the_tab_path() -> None:
+    assert _owners("foo\\\tbar @bob\n", "foo\tbar") == ("bob",)
+
+
+def test_a_slashless_bang_is_stripped_and_matches_at_any_depth() -> None:
+    assert _owners("!*.py @bob\n", "src/x.py") == ("bob",)
