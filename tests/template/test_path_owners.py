@@ -2,10 +2,10 @@
 
 A CODEOWNERS file says who may merge a PR on the reviewer and CI alone: a PR passes
 when its author owns every changed file (or the file has no owner); otherwise an
-owner of each such file must approve the head. A line this gate can't resolve (a
-team or email owner) or whose pattern syntax GitHub doesn't support is skipped,
-never fatal. The script lives outside the importable package tree, so it is loaded
-by path.
+owner of each such file must approve the head. A line GitHub skips is dropped, as
+if absent; a valid line this gate can't resolve (a team or email owner) is skipped,
+left to GitHub, never fatal. The script lives outside the importable package tree,
+so it is loaded by path.
 """
 
 from __future__ import annotations
@@ -123,22 +123,60 @@ def test_a_mixed_user_and_team_line_is_skipped() -> None:
     assert status is None
 
 
+# --- lines GitHub skips: dropped, as if absent ------------------------------------
+
+
+def test_an_unescaped_bracket_line_is_dropped_so_the_earlier_owner_gates() -> None:
+    text = "* @alice\n/app/[slug]/ @bob\n"
+    assert [r.pattern for r in path_owners.parse_codeowners(text)] == ["*"]
+    assert _owners(text, "app/[slug]/page.tsx") == ("alice",)
+
+
+def test_escaped_brackets_match_literally() -> None:
+    text = "* @alice\n/app/\\[slug\\]/ @bob\n"
+    assert _owners(text, "app/[slug]/page.tsx") == ("bob",)
+
+
+@pytest.mark.parametrize("line", ["notes\\[1 @bob", "\\[draft\\]* @bob"])
+def test_bracket_patterns_github_matches_nothing_are_dropped(line: str) -> None:
+    assert _owners(f"* @alice\n{line}\n", "notes[1") == ("alice",)
+    assert _owners(f"* @alice\n{line}\n", "[draft]notes.md") == ("alice",)
+
+
+@pytest.mark.parametrize("line", ["\\*.bak @bob", "/tmp/*** @bob"])
+def test_bad_escapes_and_triple_stars_drop_the_line(line: str) -> None:
+    assert len(path_owners.parse_codeowners(f"* @alice\n{line}\n")) == 1
+
+
+def test_bang_with_a_slash_is_a_literal_character() -> None:
+    text = "* @alice\n!important/notes.md @bob\n"
+    assert _owners(text, "!important/notes.md") == ("bob",)
+    assert _owners(text, "important/notes.md") == ("alice",)
+
+
+def test_bang_without_a_slash_matches_files_of_that_name_only() -> None:
+    text = "* @alice\n!secrets @bob\n"
+    assert _owners(text, "secrets") == ("bob",)
+    assert _owners(text, "config/secrets") == ("bob",)
+    assert _owners(text, "secrets/key") == ("alice",)
+
+
+def test_escapes_are_literal() -> None:
+    assert _owners("My\\ Documents/ @bob\n", "My Documents/a.txt") == ("bob",)
+    assert _owners("win\\\\path @bob\n", "win\\path") == ("bob",)
+    assert _owners("/src/C\\#/ @bob\n", "src/C#/x.cs") == ("bob",)
+
+
+def test_an_unescaped_hash_still_starts_a_comment() -> None:
+    assert _owners("* @alice\n/src/C#/ @bob\n", "src/C/x") is None  # ownerless /src/C
+
+
 @pytest.mark.parametrize(
-    "pattern",
-    ["!keep.py", "[ab].py", "src/a\\b.py"],
-    ids=["negation", "character-range", "backslash"],
+    "owners",
+    ["@first.last", "@acme/team/sub", "admin@localhost", "@acme/ok not-an-owner"],
 )
-def test_bang_and_bracket_patterns_are_skipped(pattern: str) -> None:
-    """Syntax GitHub doesn't support skips its line; the rest of the file still gates."""
-    rules = path_owners.parse_codeowners(f"* @octocat\n{pattern} @hubot\n")
-    assert [r.skipped for r in rules] == [False, True]
-    assert rules[1].owners == ()
-    # Matched as written, the skipped line still takes part in last-match-wins.
-    assert path_owners.owners_for(rules, pattern) is None
-    status = path_owners.ownership_status(
-        rules, ["src/app/core.py", pattern], "reviewer-a", set(), changed_files=2
-    )
-    assert status is not None and "@hubot" not in status[1]
+def test_a_malformed_owner_drops_the_line(owners: str) -> None:
+    assert _owners(f"* @alice\n/owned/ {owners}\n", "owned/x") == ("alice",)
 
 
 def test_an_ownerless_line_is_open_not_skipped() -> None:

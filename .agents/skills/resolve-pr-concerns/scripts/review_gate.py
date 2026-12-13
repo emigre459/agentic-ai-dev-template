@@ -590,7 +590,7 @@ def _codeowners_rules() -> list[path_owners.Rule] | None:
     """Return the checkout's CODEOWNERS rules, or None when there are none to enforce.
 
     A file naming no user owner (empty, ownerless, or only lines ``path_owners``
-    skips) gates nothing, so it counts as no file: the gate stays invisible.
+    drops or skips) gates nothing, so it counts as no file: the gate stays invisible.
     """
     path = path_owners.find_codeowners(REPO_ROOT)
     if path is None:

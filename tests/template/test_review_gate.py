@@ -429,9 +429,9 @@ NO_USER_OWNER = pytest.mark.parametrize(
         "",
         "# owners go here\n",
         "* @owner/all-devs\n/docs/ docs-team@example.com\n",
-        "[ab].py @octocat\n!keep.py @octocat\n",
+        "[ab].py @octocat\n/tmp/*** @octocat\n",
     ],
-    ids=["empty", "comments", "teams-and-emails", "unsupported-syntax"],
+    ids=["empty", "comments", "teams-and-emails", "lines-github-skips"],
 )
 
 
