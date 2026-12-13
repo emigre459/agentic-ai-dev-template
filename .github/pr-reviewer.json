@@ -44,7 +44,7 @@
       "bot_logins": ["coderabbitai", "coderabbitai[bot]"],
       "summary_marker": null,
       "clean_pattern": "No actionable comments were generated",
-      "findings_pattern": "(?:Actionable comments posted:\\s*|Outside diff range comments \\()(\\d+)",
+      "findings_pattern": "(?:Actionable comments posted:\\s*|Outside diff range comments \\(|\\*\\*(?=\\d+\\s+actionable\\s+comments?\\s+inline\\*\\*))(\\d+)",
       "reviewed_sha_pattern": [
         "between\\s+[0-9a-f]{7,40}\\s+and\\s+([0-9a-f]{7,40})",
         "\"coveredCommitId\"\\s*:\\s*\"([0-9a-f]{7,40})\"",
@@ -63,7 +63,9 @@
       "incremental_review_partial_pattern": "(?s)^(?=.*incremental review system).*\\bAction not completed\\b",
       "unthreaded_finding_patterns": [
         "(?s)<!-- final_review_risk_start -->(.*?)<!-- final_review_risk_end -->",
-        "(?s)Outside diff range comments \\(\\d+\\)\\*\\*(.*?)(?:\\n---\\n|\\Z)"
+        "(?s)Outside diff range comments \\(\\d+\\)\\*\\*(.*?)(?:\\n---\\n|\\Z)",
+        "(?s)<!-- actionable-architecture-row:start -->(.*?)<!-- actionable-architecture-row:end -->",
+        "(?s)(?:<summary>(?=<sub>|[^<>\\n]*-\\d+(?:-\\d+)?:\\s*\\d+</summary>)|Additional comments:\\s*\\d+</summary>|### Additional findings \\(\\d+\\)|<!-- cr-comment:v1:[0-9a-f]+ -->)((?:(?!<summary>(?=<sub>|[^<>\\n]*-\\d+(?:-\\d+)?:\\s*\\d+</summary>)|<!-- cr-comment:v1:).)+?)(?=<!-- cr-comment:v1:[0-9a-f]+ -->)"
       ],
       "rate_limited_pattern": "(?s)^(?!.*\\bAction performed\\b).*\\b(?:Review rate limited|included review limit is currently reached)\\b",
       "rate_limit_wait_pattern": "available in (\\d+) minutes?",
