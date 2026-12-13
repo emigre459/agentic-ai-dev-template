@@ -76,7 +76,8 @@
           "type": "check",
           "name": "CodeRabbit",
           "sources": ["check_run"],
-          "not_reviewed_pattern": "(?i)\\b(?:skipped|rate[- ]limited)\\b"
+          "not_reviewed_pattern": "(?i)\\b(?:skipped|rate[- ]limited)\\b",
+          "auto_skip_pattern": "(?i)automatic reviews are disabled"
         },
         {"type": "review"}
       ],

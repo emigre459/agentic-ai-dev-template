@@ -101,6 +101,9 @@ def test_status_source_requires_not_reviewed_pattern(tmp_path: Path) -> None:
         [{"type": "check", "sources": []}],
         [{"type": "check", "sources": ["bogus"]}],
         [{"type": "check", "not_reviewed_pattern": "("}],
+        [{"type": "check", "auto_skip_pattern": "("}],
+        [{"type": "check", "auto_skip_pattern": ""}],
+        [{"type": "check", "auto_skip_pattern": 1}],
         [{"type": "review"}, {"type": "review"}],
     ],
 )
@@ -114,13 +117,35 @@ def test_shipped_coderabbit_declares_check_and_review() -> None:
     assert sig.check.name == "CodeRabbit"
     assert sig.check.sources == frozenset({"check_run"})
     assert sig.check.not_reviewed_pattern.pattern == reviewer_state.DEFAULT_NOT_REVIEWED
+    assert sig.check.auto_skip_pattern.pattern == "(?i)automatic reviews are disabled"
     assert sig.review is True
 
 
 def test_shipped_bugbot_uses_the_default() -> None:
     adapter = load_reviewer(key="bugbot")
     assert adapter.completion_signals.check.name == adapter.check_name
+    assert adapter.completion_signals.check.auto_skip_pattern is None
     assert adapter.completion_signals.review is True
+
+
+#: CodeRabbit's check title when it skips the review a push or a PR opening would
+#: have started, because the repo turned automatic reviews off (#159).
+_AUTO_SKIP_TITLE = "Review skipped: automatic reviews are disabled"
+
+
+def test_auto_skip_pattern_defaults_to_none(tmp_path: Path) -> None:
+    """No vendor default: the default check and a bare check entry carry none."""
+    assert _signals(tmp_path).check.auto_skip_pattern is None
+    bare = _signals(tmp_path, completion_signals=[{"type": "check"}])
+    assert bare.check.auto_skip_pattern is None
+
+
+def test_auto_skip_pattern_is_compiled(tmp_path: Path) -> None:
+    entry = [
+        {"type": "check", "auto_skip_pattern": "(?i)automatic reviews are disabled"}
+    ]
+    sig = _signals(tmp_path, completion_signals=entry)
+    assert sig.check.auto_skip_pattern.search(_AUTO_SKIP_TITLE)
 
 
 # --- check_events -----------------------------------------------------------
@@ -290,6 +315,51 @@ def test_null_collections_are_empty() -> None:
     assert check_events([commit], _status_adapter()) == []
     commit = {"oid": "a", "checkSuites": {"nodes": None}, "status": {"contexts": None}}
     assert check_events([commit], _status_adapter()) == []
+
+
+def _with_auto_skip(adapter: Any, pattern: re.Pattern[str] | None) -> Any:
+    check = adapter.completion_signals.check._replace(auto_skip_pattern=pattern)
+    return adapter._replace(
+        completion_signals=adapter.completion_signals._replace(check=check)
+    )
+
+
+def _marks(commit: dict[str, Any], adapter: Any = None) -> list[tuple[str, bool]]:
+    adapter = adapter or load_reviewer(key="coderabbit")
+    return [(e.outcome, e.auto_skip) for e in check_events([commit], adapter)]
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        _run(conclusion="SKIPPED", title=_AUTO_SKIP_TITLE),
+        _run(title=_AUTO_SKIP_TITLE),  # a success whose title says it skipped
+    ],
+)
+def test_a_skipped_run_with_the_auto_skip_title_is_marked(run: dict[str, Any]) -> None:
+    assert _marks(_commit("a", [run])) == [("not_reviewed", True)]
+
+
+def test_a_skip_with_another_title_is_not_marked() -> None:
+    run = _run(conclusion="SKIPPED", title="Review skipped: draft")
+    assert _marks(_commit("a", [run])) == [("not_reviewed", False)]
+
+
+def test_a_finished_run_matching_the_pattern_is_not_marked() -> None:
+    """Only a skip can be an auto-skip: a pattern too broad never hides a review."""
+    adapter = _with_auto_skip(load_reviewer(key="coderabbit"), re.compile("Finished"))
+    assert _marks(_commit("a", [_run()]), adapter) == [("finished", False)]
+
+
+def test_a_status_with_the_auto_skip_description_is_marked() -> None:
+    commit = _commit("a", contexts=[_context("SUCCESS", _AUTO_SKIP_TITLE)])
+    assert _marks(commit, _status_adapter()) == [("not_reviewed", True)]
+
+
+def test_no_pattern_marks_nothing() -> None:
+    adapter = _with_auto_skip(load_reviewer(key="coderabbit"), None)
+    run = _run(conclusion="SKIPPED", title=_AUTO_SKIP_TITLE)
+    assert _marks(_commit("a", [run]), adapter) == [("not_reviewed", False)]
 
 
 # --- signal_outcome: which request a signal answers, and how it decides ------
