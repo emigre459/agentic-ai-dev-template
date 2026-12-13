@@ -3213,13 +3213,10 @@ def collect_state(
         if commit_nodes
         else ""
     )
-    threads = [
-        node
-        for page in pages
-        for node in page["data"]["repository"]["pullRequest"]["reviewThreads"][
-            "nodes"
-        ]
-    ]
+    connections = (
+        page["data"]["repository"]["pullRequest"]["reviewThreads"] for page in pages
+    )
+    threads = [node for conn in connections for node in conn["nodes"]]
     raw_reviews = (
         _gh_json(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"]) or []
     )
