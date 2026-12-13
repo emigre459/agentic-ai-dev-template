@@ -2159,16 +2159,23 @@ def _running_at(check: CheckEvent, moment: str) -> bool:
 def _follow_up(
     skip: CheckEvent, cutoff: str, anchored: Sequence[CheckEvent]
 ) -> CheckEvent | None:
-    """Return the earliest run on ``skip``'s commit that started after it ended.
+    """Return the earliest run on ``skip``'s commit that started once it ended.
 
-    Only a run that did not also skip or end neutral counts; ``None`` when there is
-    none, and the skip's cutoff stands.
+    A run starting in the same second the skip ends counts (timestamps have
+    one-second resolution); the skip itself is excluded by its outcome. Only a run
+    that did not also skip or end neutral counts; ``None`` when there is none, and
+    the skip's cutoff stands.
+
+    There is no time bound after the skip, on purpose: ``anchored`` already ends at
+    the next review request, and any later run on the same commit reviewed exactly
+    the code that was requested, so its outcome answers the request however late
+    it started.
     """
     later = [
         c
         for c in anchored
         if c.sha == skip.sha
-        and c.anchor > cutoff
+        and c.anchor >= cutoff
         and c.outcome not in ("not_reviewed", "ignored")
     ]
     return min(later, key=lambda c: c.anchor) if later else None
@@ -2198,12 +2205,13 @@ def signal_outcome(
     only one submitted by its completion (its anchor, for a status) can finish the
     request; a later one is another review's, and the check decides (an ignored
     one leaves the request ``pending``). One exception: when that earliest check is
-    ``not_reviewed`` or ``ignored`` and a later check anchored in the window on the
-    *same commit* started after it completed and did not also skip, that later run
+    ``not_reviewed`` (a skip) and a later check anchored in the window on the
+    *same commit* started once it completed and did not also skip, that later run
     is the request's own (something else, such as a draft marked ready, skipped
     the head first). It decides instead, and a review on that commit submitted
-    while it ran also finishes the request. A ``failed`` check still closes the
-    window, and a run on another commit (a push) never reopens it.
+    while it ran also finishes the request. A ``failed`` or ``ignored`` (neutral,
+    e.g. rate-limited) check still closes the window -- the rate-limit fields drive
+    that retry -- and a run on another commit (a push) never reopens it.
 
     Parameters
     ----------
@@ -2238,7 +2246,7 @@ def signal_outcome(
         cutoff = first.completed_at or first.anchor
         # Unless a run on the same commit follows a skip: another event (a draft
         # marked ready) can skip the head just before the requested run reviews it.
-        if first.outcome != "failed":
+        if first.outcome == "not_reviewed":
             follow_up = _follow_up(first, cutoff, anchored)
     deciding = follow_up or first
     # A run that started before the window and was still going when a review landed

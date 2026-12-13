@@ -1001,6 +1001,30 @@ def test_a_run_that_started_before_the_skip_completed_does_not_reopen_it() -> No
     )
 
 
+def test_a_run_starting_the_second_the_skip_ends_follows_it() -> None:
+    """Timestamps have one-second resolution: the same second is still after."""
+    same_second = _check_on(H1, _SKIP.completed_at, _RAN_DONE)
+    comments = [_command(_SKIP_REQUEST)]
+    assert _final(comments, [_RAN_REVIEW], [_SKIP, same_second]) == "finished"
+    assert _final(comments, [], [_SKIP, same_second]) == "finished"
+
+
+_NEUTRAL = _check_on(H1, "2026-12-01T04:34:26Z", "2026-12-01T04:34:26Z", "ignored")
+
+
+@pytest.mark.parametrize("outcome", ["failed", "finished"])
+def test_a_neutral_first_check_then_a_run_on_the_head_is_pending(outcome: str) -> None:
+    """Only a skip opens the follow-up exception.
+
+    A neutral (rate-limited) check leaves the request pending, as before #160, and
+    the rate-limit fields drive the retry.
+    """
+    later = _check_on(H1, _RAN_AT, _RAN_DONE, outcome)
+    comments = [_command(_SKIP_REQUEST)]
+    assert _final(comments, [], [_NEUTRAL, later]) == "pending"
+    assert _final(comments, [_RAN_REVIEW], [_NEUTRAL, later]) == "pending"
+
+
 # --- verdict from GitHub data when no summary pattern matches ------------------
 
 _CLEAN_SUMMARY = "No actionable comments were generated in the recent review."
