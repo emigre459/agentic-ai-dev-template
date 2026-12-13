@@ -323,6 +323,18 @@ prose names no vendor; read this file before interpreting a review when
   rate limited" check matches `not_reviewed_pattern`, so it is a skip, and the
   rate-limit fields drive the retry. A run or review on another commit (a push)
   still doesn't reopen the window.
+- **(observed)** The same skip lands for a PR **opening** or a **push**: a full
+  review requested within seconds of either (as an agent does: open the PR, then
+  request the review) sees that `skipped` check, titled "Review skipped: automatic
+  reviews are disabled", about 3 s after the request and before its own run starts
+  some 20 s later. The shipped `auto_skip_pattern`
+  `(?i)automatic reviews are disabled` marks that check as a skip of an automatic
+  review, which never answers a request: until the requested run starts the
+  request reads `pending`, not `failed` (#159). The draft-marked-ready skip above
+  carries the same title, so the pattern leaves it out too; the same-commit
+  follow-up rule still covers a repo whose adapter doesn't set the pattern. A skip
+  that doesn't match (a rate limit, or a skip of the requested run itself) still
+  reads as the request's own.
 - Reading check runs needs `checks: read` on the gate workflow. Without it a clean
   full review stays `pending` until the workflow gains it (see the README).
 

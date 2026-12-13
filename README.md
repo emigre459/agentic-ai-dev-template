@@ -314,6 +314,14 @@ reproduces the behavior from before completion signals, completion and verdict a
   `not_reviewed_pattern`, because a status can't say it was skipped.
   `not_reviewed_pattern` (default `(?i)\b(?:skipped|rate[- ]limited)\b`) marks a
   finished check whose title or description says it didn't review.
+  `auto_skip_pattern` (optional, no default) marks a skipped check whose title or
+  description says it skipped an *automatic* review, such as the one a push or a
+  PR opening starts when the repo turned automatic reviews off. Such a check never
+  answers a review request: the next check or a review decides, and until then the
+  request is `pending`. The shipped CodeRabbit adapter sets it to
+  `(?i)automatic reviews are disabled`; add it to the `check` entry of a repo's
+  own adapter once its skills include it (an older `reviewer_state.py` rejects the
+  unknown key).
 - `{"type": "review"}`: a submitted reviewer review with text.
 
 A reply that matches a reply pattern still decides first. Reading check runs needs

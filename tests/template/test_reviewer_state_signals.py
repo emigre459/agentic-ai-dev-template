@@ -1095,6 +1095,72 @@ def test_a_neutral_first_check_closes_the_window_to_a_later_run(outcome: str) ->
     assert _final(comments, [_RAN_REVIEW], [_NEUTRAL, later]) == "pending"
 
 
+# --- an auto-review skip never answers a request (#159) -------------------------
+
+# A PR opens with automatic reviews off and the request follows seconds later; the
+# reviewer's check for the opening ends skipped 3 s after the request.
+_AUTO = _check(
+    "not_reviewed", anchor="2026-12-01T10:00:03Z", completed="2026-12-01T10:00:03Z"
+)._replace(auto_skip=True)
+
+
+def test_an_auto_skip_alone_leaves_the_request_pending() -> None:
+    assert _final([_command(REQUEST)], [], [_AUTO]) == "pending"
+    trigger = _incremental([_command(REQUEST, _TRIGGER)], checks=[_AUTO])
+    assert trigger.outcome == "pending"
+
+
+def test_an_auto_skip_then_the_requested_run_finishes() -> None:
+    result = reviewer_state.signal_outcome(
+        REQUEST, None, [], [_AUTO, _check()], CODERABBIT
+    )
+    assert result == SignalResult("finished", DONE)
+
+
+def test_an_auto_skip_does_not_close_the_window_to_a_later_review() -> None:
+    assert _final([_command(REQUEST)], [_LATER_REVIEW], [_AUTO]) == "finished"
+
+
+def test_an_unmarked_skip_still_fails_the_request() -> None:
+    """A skip of the request's own run (no auto-skip text) reads as today."""
+    skip = _AUTO._replace(auto_skip=False)
+    assert _final([_command(REQUEST)], [], [skip]) == "failed"
+    trigger = _incremental([_command(REQUEST, _TRIGGER)], checks=[skip])
+    assert trigger.outcome == "not_completed"
+
+
+# The card's own timeline (#159), as GitHub records it.
+_CARD_REQUEST = "2026-12-10T20:25:43Z"
+_CARD_SKIP = _run(
+    conclusion="SKIPPED",
+    title=_AUTO_SKIP_TITLE,
+    started="2026-12-10T20:25:46Z",
+    completed="2026-12-10T20:25:46Z",
+)
+_CARD_RUN = _run(started="2026-12-10T20:26:05Z", completed="2026-12-10T20:27:25Z")
+_CARD_REVIEW = _review_on("abc123", "2026-12-10T20:27:19Z")
+
+
+def _card_final(runs: Sequence[dict[str, Any]], adapter: Any, reviews: Any = ()) -> str:
+    events = check_events([_commit("abc123", runs)], adapter)
+    return _final([_command(_CARD_REQUEST)], reviews, events, adapter)
+
+
+def test_the_cards_skip_alone_is_pending_with_the_pattern() -> None:
+    assert _card_final([_CARD_SKIP], CODERABBIT) == "pending"
+
+
+def test_the_cards_skip_alone_still_fails_without_the_pattern() -> None:
+    """The field is opt-in: without it the auto-skip reads as a skip."""
+    assert _card_final([_CARD_SKIP], _with_auto_skip(CODERABBIT, None)) == "failed"
+
+
+def test_the_cards_full_timeline_finishes() -> None:
+    runs = [_CARD_SKIP, _CARD_RUN]
+    assert _card_final(runs, CODERABBIT, [_CARD_REVIEW]) == "finished"
+    assert _card_final(runs, CODERABBIT) == "finished"
+
+
 # --- verdict from GitHub data when no summary pattern matches ------------------
 
 _CLEAN_SUMMARY = "No actionable comments were generated in the recent review."

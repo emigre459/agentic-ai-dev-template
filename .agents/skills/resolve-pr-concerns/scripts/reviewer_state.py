@@ -26,7 +26,9 @@ review with text; a ``check`` signal is the reviewer's check run on a PR commit
 ``not_reviewed_pattern`` not reviewed). They are on by default, so a reviewer that
 posts no "finished" reply still finishes; ``[]`` turns the completion signals off,
 and the thread-count verdict below with them (the pre-#156 behavior). A
-request's signal window runs to the next request of either kind. When the earliest
+request's signal window runs to the next request of either kind. A check whose
+title matches the optional ``auto_skip_pattern`` skipped an automatic review (a push
+with auto-review off) and is left out of every window. When the earliest
 check in it ended failed, not reviewed or neutral, only reviews submitted before
 that check completed can finish the request. A review submitted while a check that
 started before the window was still running on its commit belongs to that earlier
@@ -2315,7 +2317,11 @@ def signal_outcome(
     while it ran also finishes the request. A ``failed`` or ``ignored`` (neutral)
     check still closes the window, and a run on another commit (a push) never
     reopens it. A rate-limited check that passes with a title matching
-    ``not_reviewed_pattern`` is a skip, not a neutral one.
+    ``not_reviewed_pattern`` is a skip, not a neutral one. A check marked
+    ``auto_skip`` (a skip of an automatic review, such as a push's when the repo
+    turned automatic reviews off) is left out of the window altogether: it neither
+    decides the request nor closes the window, so with nothing else the request
+    stays ``pending``.
 
     Parameters
     ----------
@@ -2338,8 +2344,13 @@ def signal_outcome(
         ``pending`` (a running or ignored check, or no signal yet).
     """
     signals = adapter.completion_signals
+    # A skip of an automatic review (a push with auto-review off) answers no request.
     anchored = [
-        c for c in checks if signals.check is not None and _within(c.anchor, start, end)
+        c
+        for c in checks
+        if signals.check is not None
+        and not c.auto_skip
+        and _within(c.anchor, start, end)
     ]
     first = min(anchored, key=lambda c: c.anchor) if anchored else None
     # A check that ended without reviewing (or neutral, ignored) closes the window: a
