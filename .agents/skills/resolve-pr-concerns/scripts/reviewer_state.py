@@ -1077,19 +1077,53 @@ def _in_a_window(
     )
 
 
+def review_comment_counts(
+    review_comments: Iterable[Mapping[str, Any]],
+) -> dict[int, int]:
+    """Return how many top-level review comments each review submitted.
+
+    Keyed by ``pull_request_review_id``. A reply (``in_reply_to_id`` set) is not
+    counted: a review that only holds thread replies states no finding of its own.
+    These REST records are complete when the review is submitted, unlike the
+    GraphQL thread index, which can lag the review by seconds.
+
+    Parameters
+    ----------
+    review_comments : Iterable[Mapping[str, Any]]
+        The PR's review comments (``GET /pulls/{n}/comments``).
+
+    Returns
+    -------
+    dict[int, int]
+        Top-level comment count per review id.
+    """
+    counts: dict[int, int] = {}
+    for comment in review_comments:
+        review_id = comment.get("pull_request_review_id")
+        if review_id is None or comment.get("in_reply_to_id") is not None:
+            continue
+        counts[review_id] = counts.get(review_id, 0) + 1
+    return counts
+
+
 def review_verdict(
     reviews: Iterable[Mapping[str, Any]],
     head_sha: str | None,
     adapter: ReviewerAdapter,
     windows: Sequence[tuple[str, str]] = (),
+    comment_counts: Mapping[int, int] | None = None,
 ) -> tuple[str, int]:
     """Return (verdict, finding_count) for the newest reviewer summary on head_sha.
 
-    A summary carrying a verdict decides. Without one, a reviewer review or summary
-    on ``head_sha`` that carries no verdict (an empty-body or nitpick-only review; a
-    summary naming ``head_sha`` as reviewed) passes only inside one of ``windows``
-    -- see ``finished_windows``. Outside them it proves nothing: the reviewer also
-    posts empty reviews to hold its thread replies, even while its review is failing.
+    A summary carrying a verdict decides. Without one, the top-level review comments
+    of the reviewer's other reviews on ``head_sha`` (``comment_counts``) decide when
+    there are any: ``findings`` with their count, inside a finished window or not --
+    a review in a format the adapter doesn't recognise still states its findings
+    there. Otherwise a reviewer review or summary on ``head_sha`` that carries no
+    verdict (an empty-body or nitpick-only review; a summary naming ``head_sha`` as
+    reviewed) passes only inside one of ``windows`` -- see ``finished_windows``.
+    Outside them it proves nothing: the reviewer also posts empty reviews to hold
+    its thread replies, even while its review is failing.
 
     Parameters
     ----------
@@ -1102,6 +1136,10 @@ def review_verdict(
         Configured reviewer adapter.
     windows : Sequence[tuple[str, str]]
         Completed review windows from ``finished_windows``.
+    comment_counts : Mapping[int, int] or None
+        Top-level review comments per review id, from ``review_comment_counts``.
+        Only reviews with a ``commit_id`` (real reviews, not issue comments shaped
+        by ``_comment_as_review``) take a count.
 
     Returns
     -------
@@ -1112,6 +1150,14 @@ def review_verdict(
     on_head = _bot_reviews_on_head(reviews, head_sha, adapter)
     candidates = [r for r in on_head if _is_summary(r.get("body") or "", adapter)]
     if not candidates:
+        counts = comment_counts or {}
+        commented = sum(
+            counts.get(r.get("id"), 0)
+            for r in on_head
+            if r.get("commit_id") is not None
+        )
+        if commented > 0:
+            return ("findings", commented)
         return ("pass", 0) if _in_a_window(on_head, windows) else ("none", 0)
     newest = max(candidates, key=lambda r: r.get("submitted_at") or "")
     body = newest.get("body") or ""
@@ -2479,6 +2525,7 @@ def carry_source(
     adapter: ReviewerAdapter,
     windows: Sequence[tuple[str, str]],
     before: str | None = None,
+    comment_counts: Mapping[int, int] | None = None,
 ) -> CarrySource | None:
     """Return the newest reviewed commit other than the head that has a verdict.
 
@@ -2498,6 +2545,8 @@ def carry_source(
         Completed review windows from ``finished_windows``.
     before : str or None
         Only consider reviews submitted at or before this timestamp.
+    comment_counts : Mapping[int, int] or None
+        Top-level review comments per review id, passed to ``review_verdict``.
 
     Returns
     -------
@@ -2522,7 +2571,7 @@ def carry_source(
         if sha in seen:
             continue
         seen.add(sha)
-        verdict, count = review_verdict(reviews, sha, adapter, windows)
+        verdict, count = review_verdict(reviews, sha, adapter, windows, comment_counts)
         if verdict != "none":
             reviewed_at = min(
                 r.get("submitted_at") or "" for r in earlier if r["commit_id"] == sha
@@ -3212,6 +3261,11 @@ def collect_state(
     comments: list[Any] = (
         _gh_json(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate"]) or []
     )
+    # The reviews' own comments: complete when a review is submitted, while the
+    # thread index above can lag it by seconds.
+    commented = review_comment_counts(
+        _gh_json(["api", f"repos/{repo}/pulls/{pr}/comments", "--paginate"]) or []
+    )
     reviews = list(raw_reviews)
     if adapter.summary_in_issue_comments:
         # Some reviewers post a clean re-review as an empty review and keep the
@@ -3251,7 +3305,7 @@ def collect_state(
     findings = open_findings(threads, adapter)
     unthreaded = unthreaded_findings(raw_reviews, comments, head_sha, adapter)
 
-    verdict, count = review_verdict(reviews, head_sha, adapter, windows)
+    verdict, count = review_verdict(reviews, head_sha, adapter, windows, commented)
     if (
         adapter.completion_signals != NO_SIGNALS
         and verdict in ("none", "pass")
@@ -3278,7 +3332,12 @@ def collect_state(
         # The reviewer had nothing new on this head: the newest verdict it had given
         # by the time it said so still describes it.
         source = carry_source(
-            reviews, head_sha, adapter, windows, before=incremental.replied_at or ""
+            reviews,
+            head_sha,
+            adapter,
+            windows,
+            before=incremental.replied_at or "",
+            comment_counts=commented,
         )
         if source is not None:
             verdict, count = source.verdict, source.finding_count
@@ -3286,7 +3345,9 @@ def collect_state(
     if verdict == "none":
         # A rebase or a merge from the base gave the head a new SHA but not a new
         # diff, so the newest verdict still describes it.
-        source = carry_source(reviews, head_sha, adapter, windows)
+        source = carry_source(
+            reviews, head_sha, adapter, windows, comment_counts=commented
+        )
         if source is not None and _same_patch_carry(repo, pr, head_sha, source):
             verdict, count = source.verdict, source.finding_count
             carried_from, carry_reason = source.sha, "same_patch"

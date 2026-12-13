@@ -48,10 +48,10 @@ _BADGE = (
     'alt="Minor" src="https://example.invalid/minor.svg" /></picture></sub>'
 )
 _ICON = '<picture><img src="https://example.invalid/bot.svg" alt=""></picture>'
-_HEAD = "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- actionable-findings-layout:v1 -->\n\n"
-_TAIL = (
-    "\n\n<!-- This is an auto-generated comment by CodeRabbit for review status -->"
+_HEAD = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- actionable-findings-layout:v1 -->\n\n"
 )
+_TAIL = "\n\n<!-- This is an auto-generated comment by CodeRabbit for review status -->"
 
 
 def _row(text: str) -> str:
@@ -204,3 +204,169 @@ def test_old_formats_still_match() -> None:
         "<blockquote>\n\n**Guard the empty list.**\n\n</blockquote></details>"
     )
     assert _verdict([_rabbit(outside)]) == ("findings", 1)
+
+
+# --- top-level review comments decide a non-summary review ------------------------
+
+_NITPICK = "<!-- coderabbit-ai-generated:v1 -->\n\nA nitpick: consider renaming x."
+
+
+def test_review_comment_counts_skips_replies() -> None:
+    comments = [
+        {"pull_request_review_id": 1, "in_reply_to_id": None},
+        {"pull_request_review_id": 1, "in_reply_to_id": 9},
+        {"pull_request_review_id": 2, "in_reply_to_id": None},
+        {"pull_request_review_id": None, "in_reply_to_id": None},
+    ]
+    assert reviewer_state.review_comment_counts(comments) == {1: 1, 2: 1}
+
+
+def test_unreadable_review_with_comments_is_findings_outside_a_window() -> None:
+    review = _rabbit(ROWS_AND_ADDITIONAL_ONLY, review_id=5)
+    assert _verdict([review], comment_counts={5: 3}) == ("findings", 3)
+
+
+def test_comment_counts_sum_over_the_commits_non_summary_reviews() -> None:
+    reviews = [_rabbit(_NITPICK, review_id=5), _rabbit("", review_id=6)]
+    assert _verdict(reviews, comment_counts={5: 2, 6: 1}) == ("findings", 3)
+
+
+def test_a_review_on_another_commit_lends_no_comments() -> None:
+    other = _rabbit(_NITPICK, review_id=5, commit_id="def456")
+    assert _verdict([other], comment_counts={5: 2}) == ("none", 0)
+
+
+def test_reply_holder_review_in_a_window_still_passes() -> None:
+    assert _verdict([_rabbit("", review_id=6)], _WINDOW, comment_counts={}) == (
+        "pass",
+        0,
+    )
+
+
+def test_summary_pattern_wins_over_comment_count() -> None:
+    review = _rabbit(INLINE_WITH_ROWS, review_id=7)
+    assert _verdict([review], comment_counts={7: 9}) == ("findings", 2)
+
+
+def test_issue_comment_summary_never_takes_comment_counts() -> None:
+    """An issue comment shaped like a review has no commit_id and no review comments."""
+    summary = _rabbit(
+        f"Reviewing files between 0000000 and {SHA}.", review_id=5, commit_id=None
+    )
+    assert _verdict([summary], comment_counts={5: 4}) == ("none", 0)
+
+
+def test_carry_source_uses_comment_counts() -> None:
+    older = _rabbit(_NITPICK, review_id=5, commit_id="def456")
+    source = reviewer_state.carry_source(
+        [older], SHA, CODERABBIT, _WINDOW, comment_counts={5: 2}
+    )
+    assert source is not None
+    assert (source.sha, source.verdict, source.finding_count) == (
+        "def456",
+        "findings",
+        2,
+    )
+
+
+# --- collect_state wiring ----------------------------------------------------------
+
+HEAD = "a1" * 20
+_REQUEST = "2026-12-01T10:00:00Z"
+_SUBMITTED = "2026-12-01T10:05:00Z"
+
+
+def _check_run(conclusion: str = "success", title: str = "Finished") -> dict[str, Any]:
+    return {
+        "name": "CodeRabbit",
+        "status": "COMPLETED",
+        "conclusion": conclusion.upper(),
+        "title": title,
+        "startedAt": "2026-12-01T10:00:20Z",
+        "completedAt": "2026-12-01T10:06:00Z",
+    }
+
+
+def _gh_fake(
+    reviews: Sequence[dict[str, Any]],
+    review_comments: Sequence[dict[str, Any]] = (),
+    *,
+    checks: Sequence[dict[str, Any]] = (),
+    refuse: str | None = None,
+    threads: Sequence[dict[str, Any]] = (),
+) -> Any:
+    """Fake ``_gh_json`` for one PR at HEAD with one full-review request."""
+    comments = [
+        {
+            "body": "@coderabbitai full review",
+            "user": {"login": "a-human"},
+            "created_at": _REQUEST,
+            "updated_at": _REQUEST,
+        }
+    ]
+
+    def _commit() -> dict[str, Any]:
+        return {
+            "oid": HEAD,
+            "checkSuites": {
+                "nodes": [
+                    {
+                        "app": {"slug": "coderabbitai"},
+                        "checkRuns": {"nodes": list(checks)},
+                    }
+                ]
+            },
+            "status": None,
+        }
+
+    def _gh_json(args: list[str]) -> Any:
+        joined = " ".join(args)
+        if "graphql" in args and "checkSuites" in joined:
+            if refuse is not None:
+                import subprocess
+
+                raise subprocess.CalledProcessError(1, ["gh"], stderr=refuse)
+            return {
+                "data": {
+                    "repository": {
+                        "pullRequest": {"commits": {"nodes": [{"commit": _commit()}]}}
+                    }
+                }
+            }
+        if "graphql" in args:
+            pull = {
+                "headRefOid": HEAD,
+                "mergeStateStatus": "CLEAN",
+                "commits": {
+                    "nodes": [{"commit": {"committedDate": "2026-12-01T09:00:00Z"}}]
+                },
+                "prCommits": {"nodes": [{"commit": {"oid": HEAD}}]},
+                "reviewThreads": {"nodes": list(threads)},
+            }
+            return {"data": {"repository": {"pullRequest": pull}}}
+        if any(a.endswith("/pulls/7/comments") for a in args):
+            return list(review_comments)
+        if any(a.endswith("/reviews") for a in args):
+            return list(reviews)
+        if any(a.endswith("/comments") for a in args):
+            return comments
+        if any(a.endswith("/statuses") for a in args):
+            return []
+        raise AssertionError(f"unexpected gh call: {args}")
+
+    return _gh_json
+
+
+def _on_head(body: str, review_id: int = 11) -> dict[str, Any]:
+    return _rabbit(body, review_id=review_id, commit_id=HEAD, submitted=_SUBMITTED)
+
+
+def test_collect_state_reads_review_comments(monkeypatch: Any) -> None:
+    review_comments = [
+        {"pull_request_review_id": 11, "in_reply_to_id": None, "id": 1},
+    ]
+    fake = _gh_fake([_on_head(_NITPICK)], review_comments, checks=[_check_run()])
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["verdict"] == "findings"
+    assert state["reported_finding_count"] == 1
