@@ -344,6 +344,7 @@ def _fake_gh(
     has_previous: bool = False,
     calls: list[str] | None = None,
     blobs: dict[str, str] | None = None,
+    review_comments: list[dict[str, Any]] | None = None,
 ) -> Any:
     def _gh_json(args: list[str]) -> Any:
         joined = " ".join(args)
@@ -376,6 +377,8 @@ def _fake_gh(
             return {"type": "file", "path": path, "sha": sha}
         if joined.endswith("/reviews --paginate"):
             return reviews
+        if joined.endswith("/pulls/7/comments --paginate"):
+            return review_comments or []
         if joined.endswith("/comments --paginate"):
             return comments or []
         if "/statuses" in joined:
@@ -854,3 +857,77 @@ def test_a_no_changes_carry_ignores_reviews_after_the_reply(monkeypatch: Any) ->
     )
     assert state["verdict_carried_from"] == R
     assert state["verdict_carry_reason"] == "no_changes"
+
+
+# --- a carried verdict obeys the #161 rules -----------------------------------------
+
+# A review the adapter can't read: no summary pattern matches it.
+_NITPICK = "A nitpick: consider renaming x."
+# A trigger before the review on R: the review's own `review` signal closes its
+# window, which says R was reviewed but can't vouch for a pass.
+_EARLIER_TRIGGER = {
+    "body": "@coderabbitai review",
+    "user": {"login": "octocat"},
+    "created_at": "2026-09-30T19:20:00Z",
+}
+
+
+def test_no_changes_carry_refuses_a_self_vouched_pass(monkeypatch: Any) -> None:
+    state = _collect(
+        monkeypatch,
+        reviews=[_rabbit_review(R, REVIEW_AT, body=_NITPICK)],
+        comments=[_EARLIER_TRIGGER, *_NO_CHANGES_EXCHANGE],
+        events=[],
+        compares={},
+    )
+    assert state["incremental_review_outcome"] == "no_changes"
+    assert state["verdict"] == "none"
+    assert state["verdict_carried_from"] is None
+
+
+def test_same_patch_carry_refuses_a_self_vouched_pass(monkeypatch: Any) -> None:
+    state = _collect(
+        monkeypatch,
+        reviews=[_rabbit_review(R, REVIEW_AT, body=_NITPICK)],
+        comments=[_EARLIER_TRIGGER],
+        events=[],
+        base="main-tip",
+        compares={
+            f"main-tip...{R}": _compare(_file("a.py", ADD)),
+            f"main-tip...{H}": _compare(_file("a.py", ADD_SHIFTED)),
+        },
+    )
+    assert state["verdict"] == "none"
+    assert state["verdict_carried_from"] is None
+
+
+def test_review_comments_reach_the_no_changes_carry(monkeypatch: Any) -> None:
+    review = {**_rabbit_review(R, REVIEW_AT, body=_NITPICK), "id": 41}
+    state = _collect(
+        monkeypatch,
+        reviews=[review],
+        comments=_NO_CHANGES_EXCHANGE,
+        review_comments=[{"pull_request_review_id": 41, "in_reply_to_id": None}],
+        events=[],
+        compares={},
+    )
+    assert (state["verdict"], state["reported_finding_count"]) == ("findings", 1)
+    assert state["verdict_carried_from"] == R
+    assert state["verdict_carry_reason"] == "no_changes"
+
+
+def test_review_comments_reach_the_same_patch_carry(monkeypatch: Any) -> None:
+    review = {**_rabbit_review(R, REVIEW_AT, body=_NITPICK), "id": 41}
+    state = _collect(
+        monkeypatch,
+        reviews=[review],
+        review_comments=[{"pull_request_review_id": 41, "in_reply_to_id": None}],
+        events=[],
+        base="main-tip",
+        compares={
+            f"main-tip...{R}": _compare(_file("a.py", ADD)),
+            f"main-tip...{H}": _compare(_file("a.py", ADD_SHIFTED)),
+        },
+    )
+    assert (state["verdict"], state["reported_finding_count"]) == ("findings", 1)
+    assert state["verdict_carry_reason"] == "same_patch"

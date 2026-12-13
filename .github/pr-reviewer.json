@@ -65,7 +65,7 @@
         "(?s)<!-- final_review_risk_start -->(.*?)<!-- final_review_risk_end -->",
         "(?s)Outside diff range comments \\(\\d+\\)\\*\\*(.*?)(?:\\n---\\n|\\Z)",
         "(?s)<!-- actionable-architecture-row:start -->(.*?)<!-- actionable-architecture-row:end -->",
-        "(?s)(?:<summary>(?!<picture>)|<!-- cr-comment:v1:[0-9a-f]+ -->)((?:(?!<summary>(?!<picture>)|<!-- cr-comment:v1:).)+?)(?=<!-- cr-comment:v1:[0-9a-f]+ -->)"
+        "(?s)(?:<summary>(?=<sub>|[^<>\\n]*-\\d+(?:-\\d+)?:\\s*\\d+</summary>)|Additional comments:\\s*\\d+</summary>|### Additional findings \\(\\d+\\)|<!-- cr-comment:v1:[0-9a-f]+ -->)((?:(?!<summary>(?=<sub>|[^<>\\n]*-\\d+(?:-\\d+)?:\\s*\\d+</summary>)|<!-- cr-comment:v1:).)+?)(?=<!-- cr-comment:v1:[0-9a-f]+ -->)"
       ],
       "rate_limited_pattern": "(?s)^(?!.*\\bAction performed\\b).*\\b(?:Review rate limited|included review limit is currently reached)\\b",
       "rate_limit_wait_pattern": "available in (\\d+) minutes?",

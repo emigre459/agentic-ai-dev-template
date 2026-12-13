@@ -248,12 +248,17 @@ def test_summary_pattern_wins_over_comment_count() -> None:
     assert _verdict([review], comment_counts={7: 9}) == ("findings", 2)
 
 
+_LONG = "abc1234def5678"  # long enough for the reviewed-SHA pattern (7+ hex)
+
+
 def test_issue_comment_summary_never_takes_comment_counts() -> None:
     """An issue comment shaped like a review has no commit_id and no review comments."""
     summary = _rabbit(
-        f"Reviewing files between 0000000 and {SHA}.", review_id=5, commit_id=None
+        f"Reviewing files between 0000000 and {_LONG}.", review_id=5, commit_id=None
     )
-    assert _verdict([summary], comment_counts={5: 4}) == ("none", 0)
+    assert reviewer_state.review_verdict(
+        [summary], _LONG, CODERABBIT, comment_counts={5: 4}
+    ) == ("none", 0)
 
 
 def test_carry_source_uses_comment_counts() -> None:
@@ -488,3 +493,104 @@ def test_a_later_commented_review_leaves_a_findings_summary_alone() -> None:
     summary = _rabbit(INLINE_WITH_ROWS, review_id=1, submitted="2026-12-01T10:01:00Z")
     later = _rabbit(_NITPICK, review_id=2, submitted="2026-12-01T10:05:00Z")
     assert _verdict([summary, later], comment_counts={2: 3}) == ("findings", 2)
+
+
+# A clean summary on the head, then a later review whose findings are only in its body.
+_ROW_ONLY = _HEAD + "### Architecture review (1)\n\n" + _row("Row X.") + _TAIL
+
+
+def test_later_body_only_findings_override_an_older_clean_summary() -> None:
+    clean = _rabbit(_CLEAN, review_id=1, submitted="2026-12-01T10:01:00Z")
+    later = _rabbit(_ROW_ONLY, review_id=2, submitted="2026-12-01T10:05:00Z")
+    assert _verdict([clean, later], comment_counts={}) == ("findings", 1)
+
+
+def test_later_body_findings_and_comments_add_up() -> None:
+    clean = _rabbit(_CLEAN, review_id=1, submitted="2026-12-01T10:01:00Z")
+    later = _rabbit(_ROW_ONLY, review_id=2, submitted="2026-12-01T10:05:00Z")
+    assert _verdict([clean, later], comment_counts={2: 2}) == ("findings", 3)
+
+
+def test_a_clean_summarys_own_body_entries_stay_pass() -> None:
+    """Nitpicks or additional comments under a clean summary don't flip it."""
+    clean = _rabbit(_CLEAN + "\n\n" + _row("A nitpick row."), review_id=1)
+    assert _verdict([clean], comment_counts={}) == ("pass", 0)
+
+
+def test_a_commented_review_in_the_same_second_as_a_clean_summary_counts() -> None:
+    clean = _rabbit(_CLEAN, review_id=1, submitted="2026-12-01T10:05:00Z")
+    same = _rabbit(_NITPICK, review_id=2, submitted="2026-12-01T10:05:00Z")
+    assert _verdict([clean, same], comment_counts={2: 1}) == ("findings", 1)
+    assert _verdict([same, clean], comment_counts={2: 1}) == ("findings", 1)
+
+
+def test_a_walkthrough_edited_after_a_review_does_not_hide_it() -> None:
+    """An issue-comment summary's recency is its last edit; "later" is from creation."""
+    walkthrough = reviewer_state._comment_as_review(
+        {
+            "id": 900,
+            "body": f"{_CLEAN}\nReviewing files between 0000000 and {_LONG}.",
+            "user": {"login": "coderabbitai[bot]"},
+            "created_at": "2026-12-01T09:00:00Z",
+            "updated_at": "2026-12-01T10:10:00Z",
+        }
+    )
+    review = _rabbit(
+        _NITPICK, review_id=2, commit_id=_LONG, submitted="2026-12-01T10:05:00Z"
+    )
+    assert reviewer_state.review_verdict(
+        [walkthrough, review], _LONG, CODERABBIT, comment_counts={2: 3}
+    ) == ("findings", 3)
+
+
+def test_comment_counts_skip_an_issue_comment_whose_id_collides() -> None:
+    """With a review that has no comments, a colliding issue-comment id adds none."""
+    walkthrough = reviewer_state._comment_as_review(
+        {
+            "id": 5,
+            "body": f"Reviewing files between 0000000 and {_LONG}.",
+            "user": {"login": "coderabbitai[bot]"},
+            "created_at": "2026-12-01T09:00:00Z",
+            "updated_at": "2026-12-01T10:10:00Z",
+        }
+    )
+    review = _rabbit(_NITPICK, review_id=6, commit_id=_LONG)
+    assert reviewer_state.review_verdict(
+        [walkthrough, review], _LONG, CODERABBIT, comment_counts={5: 4, 6: 1}
+    ) == ("findings", 1)
+
+
+# Body-only entries that nest their own <summary> blocks.
+_NESTED_SUGGESTION = (
+    _HEAD
+    + "### Additional findings (1)\n\n<details>\n"
+    + f"<summary>{_BADGE} <strong>Gates that do not fail block.</strong></summary>\n\n"
+    + "<div><code>src/pkg/gate.py</code>, lines <code>4–9</code></div>\n"
+    + "<details>\n<summary>Suggested fix</summary><pre><code>+ x</code></pre>\n"
+    + "</details>\n<details>\n<summary>📝 Committable suggestion</summary>\n\n"
+    + "```suggestion\nx\n```\n</details>\n"
+    + f"<details>\n<summary>{_ICON} Prompt to fix issue</summary>\n</details>\n\n"
+    + "<!-- cr-comment:v1:ab12 -->\n\n</details>\n"
+    + _TAIL
+)
+
+_PICTURE_FIRST = (
+    _HEAD
+    + "### Additional findings (1)\n\n<details>\n"
+    + f"<summary>{_ICON} <strong>An entry opening with an icon.</strong></summary>\n\n"
+    + "Explanation.\n\n<!-- cr-comment:v1:cd34 -->\n\n</details>\n"
+    + _TAIL
+)
+
+
+def test_a_nested_suggestion_keeps_the_entrys_title() -> None:
+    texts = [f["text"] for f in _unthreaded(_NESTED_SUGGESTION)]
+    assert len(texts) == 1
+    assert "Gates that do not fail block." in texts[0]
+    assert "src/pkg/gate.py" in texts[0]
+
+
+def test_an_entry_opening_with_an_icon_is_still_found() -> None:
+    texts = [f["text"] for f in _unthreaded(_PICTURE_FIRST)]
+    assert len(texts) == 1
+    assert "An entry opening with an icon." in texts[0]
