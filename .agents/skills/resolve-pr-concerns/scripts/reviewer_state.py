@@ -1078,19 +1078,71 @@ def _in_a_window(
     )
 
 
+def review_comment_counts(
+    review_comments: Iterable[Mapping[str, Any]],
+) -> dict[int, int]:
+    """Return how many top-level review comments each review submitted.
+
+    Keyed by ``pull_request_review_id``. A reply (``in_reply_to_id`` set) is not
+    counted: a review that only holds thread replies states no finding of its own.
+    These REST records are complete when the review is submitted, unlike the
+    GraphQL thread index, which can lag the review by seconds.
+
+    Parameters
+    ----------
+    review_comments : Iterable[Mapping[str, Any]]
+        The PR's review comments (``GET /pulls/{n}/comments``).
+
+    Returns
+    -------
+    dict[int, int]
+        Top-level comment count per review id.
+    """
+    counts: dict[int, int] = {}
+    for comment in review_comments:
+        review_id = comment.get("pull_request_review_id")
+        if review_id is None or comment.get("in_reply_to_id") is not None:
+            continue
+        counts[review_id] = counts.get(review_id, 0) + 1
+    return counts
+
+
+def _commented(
+    reviews: Iterable[Mapping[str, Any]], comment_counts: Mapping[int, int] | None
+) -> int:
+    """Return the top-level review comments ``reviews`` submitted.
+
+    Only real reviews (with a ``commit_id``) count: an issue comment shaped by
+    ``_comment_as_review`` has no review comments, whatever its id.
+    """
+    counts = comment_counts or {}
+    return sum(
+        counts.get(r.get("id"), 0) for r in reviews if r.get("commit_id") is not None
+    )
+
+
 def review_verdict(
     reviews: Iterable[Mapping[str, Any]],
     head_sha: str | None,
     adapter: ReviewerAdapter,
     windows: Sequence[tuple[str, str]] = (),
+    comment_counts: Mapping[int, int] | None = None,
 ) -> tuple[str, int]:
     """Return (verdict, finding_count) for the newest reviewer summary on head_sha.
 
-    A summary carrying a verdict decides. Without one, a reviewer review or summary
-    on ``head_sha`` that carries no verdict (an empty-body or nitpick-only review; a
-    summary naming ``head_sha`` as reviewed) passes only inside one of ``windows``
-    -- see ``finished_windows``. Outside them it proves nothing: the reviewer also
-    posts empty reviews to hold its thread replies, even while its review is failing.
+    A summary carrying a verdict decides -- except that a clean one gives way to
+    the findings of reviews submitted after it (their top-level review comments
+    plus their ``unthreaded_finding_patterns`` matches). Without one, the top-level
+    review comments of the reviewer's reviews on ``head_sha`` (``comment_counts``)
+    decide when there are any: ``findings`` with their count, inside a finished
+    window or not -- a review in a format the adapter doesn't recognise still
+    states its findings there. Otherwise a reviewer review on ``head_sha`` that
+    carries no verdict (an empty-body or nitpick-only review; without a
+    ``summary_marker``, a summary comment naming ``head_sha``) passes only inside
+    one of ``windows`` -- see ``finished_windows``. Outside them it proves nothing:
+    the reviewer also posts empty reviews to hold its thread replies, even while
+    its review is failing. (With a ``summary_marker``, a marked summary that
+    carries no verdict reads ``none`` whatever the windows.)
 
     Parameters
     ----------
@@ -1102,22 +1154,51 @@ def review_verdict(
     adapter : ReviewerAdapter
         Configured reviewer adapter.
     windows : Sequence[tuple[str, str]]
-        Completed review windows from ``finished_windows``.
+        The finished windows allowed to vouch for a pass: ``collect_state`` passes
+        those from ``finished_windows(..., review_signal=False)``, so a review
+        can't vouch for itself.
+    comment_counts : Mapping[int, int] or None
+        Top-level review comments per review id, from ``review_comment_counts``.
+        Only reviews with a ``commit_id`` (real reviews, not issue comments shaped
+        by ``_comment_as_review``) take a count.
 
     Returns
     -------
     tuple[str, int]
         ``"pass"`` (clean), ``"findings"`` (with the reported count), or ``"none"``
-        (the reviewer has not reviewed this SHA -- trigger it), and the count.
+        (no verdict: either the reviewer has not reviewed this SHA, or nothing
+        vouches for its review yet -- ``collect_state`` decides whether to
+        trigger), and the count.
     """
     on_head = _bot_reviews_on_head(reviews, head_sha, adapter)
     candidates = [r for r in on_head if _is_summary(r.get("body") or "", adapter)]
     if not candidates:
+        commented = _commented(on_head, comment_counts)
+        if commented > 0:
+            return ("findings", commented)
         return ("pass", 0) if _in_a_window(on_head, windows) else ("none", 0)
     newest = max(candidates, key=lambda r: r.get("submitted_at") or "")
     body = newest.get("body") or ""
     if adapter.clean_pattern.search(body):
-        return ("pass", 0)
+        # A later review in a format the adapter can't read still states findings,
+        # in its comments or its body: a clean summary before it doesn't make them
+        # pass. "Later" counts from the summary's creation (an issue-comment summary
+        # is edited in place, so its ``submitted_at`` is its last edit) and includes
+        # the same second; the summary itself is never its own later review.
+        since = (
+            newest.get("created_at") if newest.get("commit_id") is None else None
+        ) or (newest.get("submitted_at") or "")
+        later = [
+            r
+            for r in on_head
+            if r is not newest
+            and r.get("commit_id") is not None
+            and (r.get("submitted_at") or "") >= since
+        ]
+        found = _commented(later, comment_counts) + sum(
+            len(_unthreaded_texts(r.get("body") or "", adapter)) for r in later
+        )
+        return ("findings", found) if found > 0 else ("pass", 0)
     match = adapter.findings_pattern.search(body)
     if match:
         return ("findings", int(match.group(1)))
@@ -1146,7 +1227,9 @@ def head_reviewed_without_summary(
     adapter : ReviewerAdapter
         Configured reviewer adapter.
     windows : Sequence[tuple[str, str]]
-        Completed review windows from ``finished_windows``.
+        The finished windows allowed to vouch for a pass: ``collect_state`` passes
+        those from ``finished_windows(..., review_signal=False)``, so a review
+        can't vouch for itself.
     checks : Sequence[CheckEvent]
         Normalized check events from ``check_events``.
 
@@ -1244,13 +1327,21 @@ def unthreaded_findings(
             or not _on_head(item, head_sha, adapter)
         ):
             continue
-        body = item.get("body") or ""
-        for pattern in adapter.unthreaded_finding_patterns:
-            for match in pattern.finditer(body):
-                text = match.group(1).strip()
-                if text:
-                    found.append({"source": source, "id": item.get("id"), "text": text})
+        found += [
+            {"source": source, "id": item.get("id"), "text": text}
+            for text in _unthreaded_texts(item.get("body") or "", adapter)
+        ]
     return found
+
+
+def _unthreaded_texts(body: str, adapter: ReviewerAdapter) -> list[str]:
+    """Return the non-empty findings ``unthreaded_finding_patterns`` find in a body."""
+    return [
+        text
+        for pattern in adapter.unthreaded_finding_patterns
+        for match in pattern.finditer(body)
+        if (text := match.group(1).strip())
+    ]
 
 
 def _requests(ordered: Sequence[Mapping[str, Any]], command: str) -> list[str]:
@@ -2114,16 +2205,23 @@ def _running_at(check: CheckEvent, moment: str) -> bool:
 def _follow_up(
     skip: CheckEvent, cutoff: str, anchored: Sequence[CheckEvent]
 ) -> CheckEvent | None:
-    """Return the earliest run on ``skip``'s commit that started after it ended.
+    """Return the earliest run on ``skip``'s commit that started once it ended.
 
-    Only a run that did not also skip or end neutral counts; ``None`` when there is
-    none, and the skip's cutoff stands.
+    A run starting in the same second the skip ends counts (timestamps have
+    one-second resolution); the skip itself is excluded by its outcome. Only a run
+    that did not also skip or end neutral counts; ``None`` when there is none, and
+    the skip's cutoff stands.
+
+    There is no time bound after the skip, on purpose: ``anchored`` already ends at
+    the next review request, and any later run on the same commit reviewed exactly
+    the code that was requested, so its outcome answers the request however late
+    it started.
     """
     later = [
         c
         for c in anchored
         if c.sha == skip.sha
-        and c.anchor > cutoff
+        and c.anchor >= cutoff
         and c.outcome not in ("not_reviewed", "ignored")
     ]
     return min(later, key=lambda c: c.anchor) if later else None
@@ -2153,12 +2251,14 @@ def signal_outcome(
     only one submitted by its completion (its anchor, for a status) can finish the
     request; a later one is another review's, and the check decides (an ignored
     one leaves the request ``pending``). One exception: when that earliest check is
-    ``not_reviewed`` or ``ignored`` and a later check anchored in the window on the
-    *same commit* started after it completed and did not also skip, that later run
+    ``not_reviewed`` (a skip) and a later check anchored in the window on the
+    *same commit* started once it completed and did not also skip, that later run
     is the request's own (something else, such as a draft marked ready, skipped
     the head first). It decides instead, and a review on that commit submitted
-    while it ran also finishes the request. A ``failed`` check still closes the
-    window, and a run on another commit (a push) never reopens it.
+    while it ran also finishes the request. A ``failed`` or ``ignored`` (neutral)
+    check still closes the window, and a run on another commit (a push) never
+    reopens it. A rate-limited check that passes with a title matching
+    ``not_reviewed_pattern`` is a skip, not a neutral one.
 
     Parameters
     ----------
@@ -2193,7 +2293,7 @@ def signal_outcome(
         cutoff = first.completed_at or first.anchor
         # Unless a run on the same commit follows a skip: another event (a draft
         # marked ready) can skip the head just before the requested run reviews it.
-        if first.outcome != "failed":
+        if first.outcome == "not_reviewed":
             follow_up = _follow_up(first, cutoff, anchored)
     deciding = follow_up or first
     # A run that started before the window and was still going when a review landed
@@ -2393,6 +2493,7 @@ def finished_windows(
     *,
     reviews: Sequence[Mapping[str, Any]] = (),
     checks: Sequence[CheckEvent] = (),
+    review_signal: bool = True,
 ) -> list[tuple[str, str]]:
     """Return ``(request, reply's last edit)`` for every review request that finished.
 
@@ -2415,6 +2516,11 @@ def finished_windows(
         PR reviews, for the ``review`` completion signal.
     checks : Sequence[CheckEvent]
         The reviewer's check events, for the ``check`` completion signal.
+    review_signal : bool
+        ``False`` computes the windows as if the adapter's ``review`` completion
+        signal were off: only replies and check events open one. Those are the
+        windows that may vouch for a ``pass``, since a review can't vouch for
+        itself.
 
     Returns
     -------
@@ -2422,6 +2528,10 @@ def finished_windows(
         ``(request time, end time)`` pairs, the end being the done reply's last
         edit (or the signal's completion) or the next request, whichever is earlier.
     """
+    if not review_signal and adapter.completion_signals.review:
+        adapter = adapter._replace(
+            completion_signals=adapter.completion_signals._replace(review=False)
+        )
     ordered = sorted(comments, key=_created)
     commands = [
         (command, done)
@@ -2480,6 +2590,7 @@ def carry_source(
     adapter: ReviewerAdapter,
     windows: Sequence[tuple[str, str]],
     before: str | None = None,
+    comment_counts: Mapping[int, int] | None = None,
 ) -> CarrySource | None:
     """Return the newest reviewed commit other than the head that has a verdict.
 
@@ -2496,9 +2607,13 @@ def carry_source(
     adapter : ReviewerAdapter
         Configured reviewer adapter.
     windows : Sequence[tuple[str, str]]
-        Completed review windows from ``finished_windows``.
+        The finished windows allowed to vouch for a pass: ``collect_state`` passes
+        those from ``finished_windows(..., review_signal=False)``, so a review
+        can't vouch for itself.
     before : str or None
         Only consider reviews submitted at or before this timestamp.
+    comment_counts : Mapping[int, int] or None
+        Top-level review comments per review id, passed to ``review_verdict``.
 
     Returns
     -------
@@ -2523,7 +2638,7 @@ def carry_source(
         if sha in seen:
             continue
         seen.add(sha)
-        verdict, count = review_verdict(reviews, sha, adapter, windows)
+        verdict, count = review_verdict(reviews, sha, adapter, windows, comment_counts)
         if verdict != "none":
             reviewed_at = min(
                 r.get("submitted_at") or "" for r in earlier if r["commit_id"] == sha
@@ -2864,15 +2979,17 @@ def round_budget(
 def _comment_as_review(comment: Mapping[str, Any]) -> dict[str, Any]:
     """Shape an issue-comment like a review so ``review_verdict`` can judge it.
 
-    A summary comment is edited in place, so ``updated_at`` is its recency, and it
-    carries no ``commit_id`` -- the adapter's ``reviewed_sha_pattern`` must say which
-    head it covers.
+    A summary comment is edited in place, so ``updated_at`` is its recency (kept as
+    ``submitted_at``) and ``created_at`` is when it first stood; it carries no
+    ``commit_id`` -- the adapter's ``reviewed_sha_pattern`` must say which head it
+    covers.
     """
     return {
         "id": comment.get("id"),
         "body": comment.get("body"),
         "user": comment.get("user"),
         "commit_id": None,
+        "created_at": comment.get("created_at"),
         "submitted_at": comment.get("updated_at") or comment.get("created_at"),
     }
 
@@ -3225,6 +3342,11 @@ def collect_state(
     comments: list[Any] = (
         _gh_json(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate"]) or []
     )
+    # The reviews' own comments: complete when a review is submitted, while the
+    # thread index above can lag it by seconds.
+    commented = review_comment_counts(
+        _gh_json(["api", f"repos/{repo}/pulls/{pr}/comments", "--paginate"]) or []
+    )
     reviews = list(raw_reviews)
     if adapter.summary_in_issue_comments:
         # Some reviewers post a clean re-review as an empty review and keep the
@@ -3266,10 +3388,20 @@ def collect_state(
         comments, adapter, raw_reviews, head_sha, checks
     )
     windows = finished_windows(comments, adapter, reviews=raw_reviews, checks=checks)
+    # A review can't vouch for itself: only a reply or a check event may turn a
+    # head the adapter can't read into a ``pass``. Every window still says the head
+    # was reviewed, so its threads and unthreaded findings count either way.
+    vouching = (
+        finished_windows(
+            comments, adapter, reviews=raw_reviews, checks=checks, review_signal=False
+        )
+        if adapter.completion_signals.review
+        else windows
+    )
     findings = open_findings(threads, adapter)
     unthreaded = unthreaded_findings(raw_reviews, comments, head_sha, adapter)
 
-    verdict, count = review_verdict(reviews, head_sha, adapter, windows)
+    verdict, count = review_verdict(reviews, head_sha, adapter, vouching, commented)
     if (
         adapter.completion_signals != NO_SIGNALS
         and verdict in ("none", "pass")
@@ -3280,6 +3412,10 @@ def collect_state(
         # newer layout carries no count): its open threads are the verdict. Only
         # with completion signals on: ``[]`` keeps the pre-#156 verdict.
         verdict, count = thread_verdict(len(findings) + len(unthreaded))
+        if verdict == "pass" and not head_reviewed_without_summary(
+            reviews, head_sha, adapter, vouching, checks
+        ):
+            verdict, count = "none", 0
     # A trigger older than the head asked about an earlier commit, so its answer
     # (running, or "no changes") says nothing about this head. A verdict-bearing
     # reviewer review of this head posted after the request also proves the request
@@ -3296,7 +3432,12 @@ def collect_state(
         # The reviewer had nothing new on this head: the newest verdict it had given
         # by the time it said so still describes it.
         source = carry_source(
-            reviews, head_sha, adapter, windows, before=incremental.replied_at or ""
+            reviews,
+            head_sha,
+            adapter,
+            vouching,
+            before=incremental.replied_at or "",
+            comment_counts=commented,
         )
         if source is not None:
             verdict, count = source.verdict, source.finding_count
@@ -3304,7 +3445,9 @@ def collect_state(
     if verdict == "none":
         # A rebase or a merge from the base gave the head a new SHA but not a new
         # diff, so the newest verdict still describes it.
-        source = carry_source(reviews, head_sha, adapter, windows)
+        source = carry_source(
+            reviews, head_sha, adapter, vouching, comment_counts=commented
+        )
         if source is not None and _same_patch_carry(repo, pr, head_sha, source):
             verdict, count = source.verdict, source.finding_count
             carried_from, carry_reason = source.sha, "same_patch"

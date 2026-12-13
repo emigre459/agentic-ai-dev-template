@@ -317,12 +317,52 @@ prose names no vendor; read this file before interpreting a review when
   automatic reviews are disabled") within seconds. Done just as a full review is
   requested, that skip is the request's earliest check; the full review then runs
   as a second check run on the same head. The skip closes the request's window to
-  later reviews, except to a run on the same commit that starts after the skip
-  ends: that run (and a review it submits) decides, so the request reads
-  `finished`, not `failed`. A run or review on another commit (a push) still
-  doesn't.
+  later reviews, except to a run on the same commit that starts once the skip
+  ends (the same second counts): that run (and a review it submits) decides, so
+  the request reads that run's outcome (`finished`, `failed`, or `pending` while
+  it runs) instead of the skip's. Only a skip opens this exception: a first
+  check that ends `neutral` leaves the request `pending`. The passing "Review
+  rate limited" check matches `not_reviewed_pattern`, so it is a skip, and the
+  rate-limit fields drive the retry. A run or review on another commit (a push)
+  still doesn't reopen the window.
 - Reading check runs needs `checks: read` on the gate workflow. Without it a clean
   full review stays `pending` until the workflow gains it (see the README).
+
+## actionable-findings-layout:v1 (2026-12)
+
+- **(observed)** Seen on a consumer repo in 2026-12. Reviews open with
+  `<!-- coderabbit-ai-generated:v1 -->` and `<!-- actionable-findings-layout:v1 -->`,
+  then any of:
+  - `**N actionable comments inline**` (singular `**1 actionable comment inline**`)
+    with one `<!-- actionable-inline:<hash> -->` marker per inline thread.
+    `findings_pattern` reads N from it.
+  - `### Architecture review (N)`: each row sits between
+    `<!-- actionable-architecture-row:start -->` and `…:end -->` and has **no
+    thread**. Each row is an `unthreaded_findings` entry.
+  - Body-only findings, under `Additional comments: N` (one `<details>` per file)
+    or `### Additional findings (N)`. Each entry ends in a
+    `<!-- cr-comment:v1:<hash> -->` marker and has **no thread**. Each entry is an
+    `unthreaded_findings` entry.
+- **(observed)** **A review can have no count header at all**: architecture rows
+  and body-only findings, zero inline comments. No summary pattern matches it, so
+  its verdict comes from the head's threads plus its unthreaded findings
+  (`findings`).
+- **(observed)** **The thread index lags the review.** GraphQL `reviewThreads`
+  listed none of a review's inline threads about 3 s after the review was
+  submitted. The review's REST comments are complete at submission.
+- Two vendor-neutral rules in `reviewer_state.py` cover any layout the adapter
+  doesn't yet read:
+  - with no summary on the head, bot reviews that carry top-level review comments
+    read `findings`: the count is the sum of those comments across every bot
+    review on the head, resolved threads included (replies don't count). A
+    summary with a findings count decides instead. A clean summary gives way to
+    any bot review on the head submitted after it (in the same second too; for a
+    walkthrough edited in place, after it was first posted) that has top-level
+    comments or unthreaded findings in its body, counting both;
+  - such a review with no comments can't vouch for itself: its own `review`
+    completion signal says the head was reviewed (so its threads and unthreaded
+    findings count), but only a done reply or a finished `CodeRabbit` check run
+    can make the head `pass`. Without them it reads `none`.
 
 ## CODEOWNERS and `review-gate`
 
