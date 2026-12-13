@@ -64,6 +64,45 @@ def test_reviewed_head_with_final_review_passes(verdict: str, final: str) -> Non
     assert status[0] == "success"
 
 
+_TWO_OPEN = [{"id": "t1"}, {"id": "t2"}]
+
+
+@pytest.mark.parametrize("verdict", ["pass", "findings"])
+@pytest.mark.parametrize("carried", [None, "a" * 40], ids=["fresh", "carried"])
+def test_open_threads_fail_a_reviewed_head_when_rules_dont_hold_them(
+    verdict: str, carried: str | None
+) -> None:
+    state = _state(
+        verdict=verdict, open_findings=_TWO_OPEN, verdict_carried_from=carried
+    )
+    status, text = gate_status(state, threads_enforced=False)
+    assert status == "failure"
+    assert text.endswith("2 CodeRabbit thread(s) still open")
+
+
+def test_open_threads_pass_when_the_rules_hold_them() -> None:
+    state = _state(verdict="findings", open_findings=[{"id": "t1"}])
+    assert gate_status(state, threads_enforced=True)[0] == "success"
+
+
+def test_want_reads_the_rules_for_a_pr_round_reviewer_with_open_threads(
+    monkeypatch: Any,
+) -> None:
+    """A PR-round reviewer's open threads decide the gate, so the rules are read."""
+    calls: list[str] = []
+
+    def enforced(repo: str) -> bool:
+        calls.append(repo)
+        return True
+
+    monkeypatch.setattr(review_gate, "_threads_enforced", enforced)
+    monkeypatch.setattr(review_gate, "_skills_update", lambda r, p, h: (h, None))
+    monkeypatch.setattr(review_gate, "_docs_only", lambda r, p, h: None)
+    head = _run(monkeypatch, _Head([_state(open_findings=_TWO_OPEN)]))
+    assert set(calls) == {REPO}
+    assert [s for s, _ in head.posts] == ["success"]
+
+
 def test_unreviewed_head_fails_naming_the_trigger() -> None:
     state, description = gate_status(_state(verdict="none"))
     assert state == "failure"

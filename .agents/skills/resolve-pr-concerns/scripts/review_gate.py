@@ -408,8 +408,9 @@ def gate_status(
     state : Mapping[str, Any]
         Reviewer state as returned by ``reviewer_state.collect_state``.
     threads_enforced : bool, default False
-        Whether the default branch's rules require review threads resolved; only a
-        locally reviewed PR reads it (``_local_gate_status``).
+        Whether the default branch's rules require review threads resolved. Without
+        that rule nothing else holds the reviewer's open threads, so a reviewed
+        head with any open fails here.
 
     Returns
     -------
@@ -438,6 +439,9 @@ def gate_status(
     final = state["final_review_outcome"]
     command = state.get("final_review_comment")
     if final in ("finished", "not_required"):
+        open_threads = len(state.get("open_findings") or [])
+        if open_threads and not threads_enforced:
+            return "failure", _clip(f"{open_threads} {name} thread(s) still open")
         source = state.get("verdict_carried_from")
         if source:
             why = (
@@ -807,13 +811,8 @@ def _want(
     docs_only = _docs_only(repo, pr, head_sha)
     if docs_only is not None:
         return head_sha, docs_only
-    # Rules are read only when they decide something: a locally reviewed PR with an
-    # open reviewer thread.
-    enforced = bool(
-        (state.get("local_review") or {}).get("configured")
-        and state.get("open_findings")
-        and _threads_enforced(repo)
-    )
+    # Rules are read only when they decide something: an open reviewer thread.
+    enforced = bool(state.get("open_findings") and _threads_enforced(repo))
     return head_sha, gate_status(state, threads_enforced=enforced)
 
 
