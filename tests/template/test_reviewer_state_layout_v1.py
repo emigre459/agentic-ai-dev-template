@@ -594,3 +594,23 @@ def test_an_entry_opening_with_an_icon_is_still_found() -> None:
     texts = [f["text"] for f in _unthreaded(_PICTURE_FIRST)]
     assert len(texts) == 1
     assert "An entry opening with an icon." in texts[0]
+
+
+def test_a_later_summary_comments_risk_block_does_not_flip_a_clean_review() -> None:
+    """Only real reviews count as later: a walkthrough's risk note stays unthreaded."""
+    clean = _rabbit(
+        _CLEAN, review_id=1, commit_id=_LONG, submitted="2026-12-01T10:01:00Z"
+    )
+    walkthrough = reviewer_state._comment_as_review(
+        {
+            "id": 900,
+            "body": f"Reviewing files between 0000000 and {_LONG}.\n"
+            "<!-- final_review_risk_start -->A risk note.<!-- final_review_risk_end -->",
+            "user": {"login": "coderabbitai[bot]"},
+            "created_at": "2026-12-01T10:05:00Z",
+            "updated_at": "2026-12-01T10:05:00Z",
+        }
+    )
+    assert reviewer_state.review_verdict(
+        [clean, walkthrough], _LONG, CODERABBIT, comment_counts={}
+    ) == ("pass", 0)
