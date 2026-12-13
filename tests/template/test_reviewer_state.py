@@ -2463,3 +2463,60 @@ def test_collect_state_with_the_shipped_config_reports_no_reviewer(
         assert state["incremental_review_on_head"] is False
         assert state["review_running"] is False
         assert state["unthreaded_findings"] == []
+
+
+# --- Review-thread pagination ------------------------------------------------
+
+
+def _threads_page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "headRefOid": "abc123",
+                    "mergeStateStatus": "CLEAN",
+                    "reviewThreads": {"nodes": nodes},
+                }
+            }
+        }
+    }
+
+
+def _paged_gh(threads_result: Any, graphql_calls: list[list[str]]) -> Any:
+    def _gh_json(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
+        if "graphql" in args:
+            graphql_calls.append(list(args))
+            return threads_result
+        return []
+
+    return _gh_json
+
+
+def test_the_threads_query_pages_with_a_cursor() -> None:
+    requested = {line.strip() for line in reviewer_state._THREADS_QUERY.splitlines()}
+    assert "reviewThreads(first:100, after:$endCursor) {" in requested
+    assert "pageInfo { hasNextPage endCursor }" in requested
+
+
+def test_collect_state_reads_the_101st_thread(monkeypatch: Any) -> None:
+    """A finding past the first 100 threads is still an open finding."""
+    resolved = [_thread(True) for _ in range(100)]
+    pages = [_threads_page(resolved), _threads_page([_thread(False)])]
+    calls: list[list[str]] = []
+    monkeypatch.setattr(reviewer_state, "_gh_json", _paged_gh(pages, calls))
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert "--paginate" in calls[0]
+    assert len(state["open_findings"]) == 1
+    assert state["unresolved_thread_total"] == 1
+
+
+def test_collect_state_still_reads_a_single_page(monkeypatch: Any) -> None:
+    calls: list[list[str]] = []
+    page = _threads_page([_thread(False)])
+    monkeypatch.setattr(reviewer_state, "_gh_json", _paged_gh(page, calls))
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert state["head_sha"] == "abc123"
+    assert len(state["open_findings"]) == 1
+    assert state["unresolved_thread_total"] == 1

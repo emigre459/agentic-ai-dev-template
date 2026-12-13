@@ -968,7 +968,7 @@ def load_reviewer(
 
 
 _THREADS_QUERY = """
-query($owner:String!, $name:String!, $pr:Int!) {
+query($owner:String!, $name:String!, $pr:Int!, $endCursor:String) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$pr) {
       headRefOid
@@ -981,7 +981,8 @@ query($owner:String!, $name:String!, $pr:Int!) {
       prCommits: commits(last: 100) {
         nodes { commit { oid } }
       }
-      reviewThreads(first:100) {
+      reviewThreads(first:100, after:$endCursor) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           id
           isResolved
@@ -3155,6 +3156,13 @@ def _check_shas(
     return [s for s in dict.fromkeys(named) if s and s not in skip]
 
 
+def _graphql_pages(value: Any) -> list[Any]:
+    """Return a ``--paginate`` GraphQL read as a list of its pages."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def collect_state(
     repo: str,
     pr: int,
@@ -3185,6 +3193,7 @@ def collect_state(
         [
             "api",
             "graphql",
+            "--paginate",
             "-f",
             f"query={_THREADS_QUERY}",
             "-F",
@@ -3195,7 +3204,8 @@ def collect_state(
             f"pr={pr}",
         ]
     )
-    pull = graph["data"]["repository"]["pullRequest"]
+    pages = _graphql_pages(graph)
+    pull = pages[0]["data"]["repository"]["pullRequest"]
     head_sha = pull["headRefOid"]
     commit_nodes = (pull.get("commits") or {}).get("nodes") or []
     committed_at = (
@@ -3203,7 +3213,13 @@ def collect_state(
         if commit_nodes
         else ""
     )
-    threads = pull["reviewThreads"]["nodes"]
+    threads = [
+        node
+        for page in pages
+        for node in page["data"]["repository"]["pullRequest"]["reviewThreads"][
+            "nodes"
+        ]
+    ]
     raw_reviews = (
         _gh_json(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"]) or []
     )
