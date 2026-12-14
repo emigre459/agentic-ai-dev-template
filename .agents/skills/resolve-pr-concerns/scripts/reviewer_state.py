@@ -58,8 +58,9 @@ trigger comment (``finished``, ``no_changes``, ``failed``, ``not_completed``,
 ``incremental_review_on_head`` says whether that request covered the current head
 (it was posted once the head reached the PR, by ``head_committed_at`` and
 ``head_first_status_at``; before the head has any commit status, timing can't place
-it, and only a verdict review of the head posted after the request does), and ``review_running`` that it is still running on this
-head, so ``needs_trigger`` stays false instead of stacking a second request.
+it, and only a verdict review of the head posted after the request does), and
+``review_running`` that it is still running on this head, so ``needs_trigger`` stays
+false instead of stacking a second request.
 Its signals count only reviews and checks on the current head commit.
 
 Also returns ``round_budget``: the PR's incremental review rounds (exact trigger
