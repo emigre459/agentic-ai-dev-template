@@ -26,9 +26,9 @@ review with text; a ``check`` signal is the reviewer's check run on a PR commit
 ``not_reviewed_pattern`` not reviewed). They are on by default, so a reviewer that
 posts no "finished" reply still finishes; ``[]`` turns the completion signals off,
 and the thread-count verdict below with them (the pre-#156 behavior). A
-request's signal window runs to the next request of either kind. A check whose
-title matches the optional ``auto_skip_pattern`` skipped an automatic review (a push
-with auto-review off) and is left out of every window. When the earliest
+request's signal window runs to the next request of either kind. A skipped check
+whose title (a status's description) matches the optional ``auto_skip_pattern``
+skipped an automatic review (a push with auto-review off), so no window counts it. When the earliest
 check in it ended failed, not reviewed or neutral, only reviews submitted before
 that check completed can finish the request. A review submitted while a check that
 started before the window was still running on its commit belongs to that earlier
@@ -517,10 +517,10 @@ def _load_check_signal(
 def _load_auto_skip(
     path: Path, key: str, entry: Mapping[str, Any]
 ) -> re.Pattern[str] | None:
-    """Compile the check entry's optional ``auto_skip_pattern`` (absent: ``None``)."""
-    if "auto_skip_pattern" not in entry:
+    """Compile the check entry's optional ``auto_skip_pattern`` (absent or null: none)."""
+    text = entry.get("auto_skip_pattern")
+    if text is None:
         return None
-    text = entry["auto_skip_pattern"]
     if not (isinstance(text, str) and text):
         raise _signals_error(path, key, "auto_skip_pattern must be a non-empty regex.")
     try:

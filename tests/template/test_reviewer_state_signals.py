@@ -138,6 +138,8 @@ def test_auto_skip_pattern_defaults_to_none(tmp_path: Path) -> None:
     assert _signals(tmp_path).check.auto_skip_pattern is None
     bare = _signals(tmp_path, completion_signals=[{"type": "check"}])
     assert bare.check.auto_skip_pattern is None
+    null = [{"type": "check", "auto_skip_pattern": None}]
+    assert _signals(tmp_path, completion_signals=null).check.auto_skip_pattern is None
 
 
 def test_auto_skip_pattern_is_compiled(tmp_path: Path) -> None:
