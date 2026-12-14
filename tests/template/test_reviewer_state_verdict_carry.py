@@ -938,3 +938,20 @@ def test_review_comments_reach_the_same_patch_carry(monkeypatch: Any) -> None:
     )
     assert (state["verdict"], state["reported_finding_count"]) == ("findings", 1)
     assert state["verdict_carry_reason"] == "same_patch"
+
+
+def test_a_same_patch_carry_needs_no_head_status(monkeypatch: Any) -> None:
+    """The no-status rule covers request timing only, never a same-patch carry."""
+    state = _collect(
+        monkeypatch,
+        reviews=[_rabbit_review(R, REVIEW_AT)],
+        events=[_pushed(LATER, "b1")],
+        compares={
+            f"b1...{R}": _compare(_file("a.py", ADD)),
+            f"cur...{H}": _compare(_file("a.py", ADD_SHIFTED)),
+        },
+        statuses=[],
+    )
+    assert state["head_first_status_at"] is None
+    assert (state["verdict"], state["verdict_carry_reason"]) == ("pass", "same_patch")
+    assert state["needs_trigger"] is False

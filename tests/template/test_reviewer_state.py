@@ -2563,3 +2563,117 @@ def test_collect_state_still_reads_a_single_page(monkeypatch: Any) -> None:
     assert state["head_sha"] == "abc123"
     assert len(state["open_findings"]) == 1
     assert state["unresolved_thread_total"] == 1
+
+
+# --- Thread-index lag, base branch, login forms (#141 review) -----------------
+
+
+def _review_comment(
+    cid: int, login: str = "cursor[bot]", reply_to: int | None = None
+) -> dict[str, Any]:
+    return {
+        "id": cid,
+        "pull_request_review_id": 900,
+        "in_reply_to_id": reply_to,
+        "user": {"login": login},
+    }
+
+
+def _indexed(cid: int, login: str = "cursor") -> dict[str, Any]:
+    thread = _thread(False, login=login)
+    thread["comments"]["nodes"][0]["databaseId"] = cid
+    return thread
+
+
+def test_the_threads_query_reads_the_base_and_each_root_comment_id() -> None:
+    requested = {line.strip() for line in reviewer_state._THREADS_QUERY.splitlines()}
+    assert "baseRefName" in requested
+    assert "nodes { databaseId author { login } path line body }" in requested
+
+
+def test_review_comments_with_no_indexed_thread_are_counted() -> None:
+    """REST lists a review's comments at once; the GraphQL index lags them."""
+    comments = [_review_comment(1), _review_comment(2), _review_comment(3)]
+    assert reviewer_state.unindexed_review_threads(comments, [], BUGBOT) == 3
+
+
+def test_indexed_replies_and_other_authors_are_not_unindexed() -> None:
+    comments = [
+        _review_comment(1),  # indexed below
+        _review_comment(2, reply_to=1),  # a reply starts no thread
+        _review_comment(3, login="octocat"),  # not the reviewer's
+        {"id": 4, "pull_request_review_id": None, "user": {"login": "cursor[bot]"}},
+    ]
+    assert reviewer_state.unindexed_review_threads(comments, [_indexed(1)], BUGBOT) == 0
+
+
+def test_collect_state_reports_unindexed_threads_and_the_base(
+    monkeypatch: Any,
+) -> None:
+    """The verdict reads REST's 3 comments while the thread index still lists none."""
+    page = _threads_page([])
+    page["data"]["repository"]["pullRequest"]["baseRefName"] = "release/1.x"
+    rest = [_review_comment(1), _review_comment(2), _review_comment(3)]
+
+    def _gh(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
+        if "graphql" in args:
+            return page
+        if any(a.endswith("pulls/7/comments") for a in args):
+            return rest
+        return []
+
+    monkeypatch.setattr(reviewer_state, "_gh_json", _gh)
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert state["open_findings"] == []
+    assert state["unindexed_threads"] == 3
+    assert state["base_ref"] == "release/1.x"
+
+
+@pytest.mark.parametrize(
+    ("listed", "author"),
+    [("acme[bot]", "acme"), ("acme", "acme[bot]")],
+    ids=["rest-form-listed", "graphql-form-listed"],
+)
+def test_open_findings_match_either_login_form(listed: str, author: str) -> None:
+    """An adapter listing one form still sees threads the other form authored."""
+    adapter = BUGBOT._replace(bot_logins=frozenset({listed}))
+    assert len(open_findings([_thread(False, login=author)], adapter)) == 1
+    comments = [_review_comment(1, login=author)]
+    assert reviewer_state.unindexed_review_threads(comments, [], adapter) == 1
+
+
+def test_gh_json_returns_each_graphql_page(monkeypatch: Any) -> None:
+    """``--paginate`` on GraphQL prints one object per page; every page is kept."""
+    one = json.dumps(_threads_page([_thread(True)]))
+    two = json.dumps(_threads_page([_thread(False)]))
+    monkeypatch.setattr(reviewer_state.subprocess, "run", _fake_run(f"{one}\n{two}\n"))
+    pages = reviewer_state._gh_json(["api", "graphql", "--paginate"])
+    assert isinstance(pages, list) and len(pages) == 2
+
+
+def test_collect_state_reads_threads_from_every_printed_page(monkeypatch: Any) -> None:
+    """End to end through ``subprocess.run``: page two's thread is an open finding."""
+    one = json.dumps(_threads_page([_thread(True)]))
+    two = json.dumps(_threads_page([_thread(False)]))
+    graphql = f"{one}\n{two}\n"
+
+    def _run(argv: list[str], **kwargs: Any) -> Any:
+        class _Done:
+            pass
+
+        done = _Done()
+        if "graphql" in argv and not any("checkSuites" in a for a in argv):
+            done.stdout = graphql  # type: ignore[attr-defined]
+        elif "graphql" in argv:
+            done.stdout = json.dumps(  # type: ignore[attr-defined]
+                {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
+            )
+        else:
+            done.stdout = "[]"  # type: ignore[attr-defined]
+        return done
+
+    monkeypatch.setattr(reviewer_state.subprocess, "run", _run)
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert len(state["open_findings"]) == 1
