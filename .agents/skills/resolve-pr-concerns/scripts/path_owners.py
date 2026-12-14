@@ -11,8 +11,11 @@ Lines are read as GitHub reads them. A line GitHub skips is *dropped*, as if abs
 an unescaped ``[`` or ``]``, a ``\`` escaping anything but a space, a tab, ``#``,
 ``[``, ``]`` or ``\``, ``***``, or an owner that isn't ``@user``, ``@org/team`` or an
 email address. So are lines whose pattern GitHub matches to nothing: escaped
-brackets that don't pair up, or a slash-less pattern starting with ``\[``. Escaped
-characters are literal; an unescaped ``#`` starts a comment. ``!`` is not negation:
+brackets that don't pair up, a slash-less pattern starting with ``\[``, or a
+pattern starting with ``\#`` (GitHub's "About code owners" page: "Escaping a
+pattern starting with ``#`` using ``\`` so it is treated as a pattern and not a
+comment doesn't work"). Escaped characters elsewhere are literal, ``\#`` included;
+an unescaped ``#`` starts a comment. ``!`` is not negation:
 with a slash in the pattern it's a literal character; without one GitHub drops it
 and matches files of that name only, not directories.
 
@@ -202,6 +205,8 @@ def _applies(pattern: str, owners: Sequence[str]) -> bool:
             i += 1
     if opened != closed or (pattern.startswith("\\[") and "/" not in pattern):
         return False
+    if pattern.startswith("\\#"):
+        return False  # GitHub's docs: escaping a leading ``#`` doesn't work
     return all(
         _LOGIN.fullmatch(o) or _TEAM.fullmatch(o) or _EMAIL.fullmatch(o) for o in owners
     )
@@ -274,7 +279,8 @@ def load_rules(path: Path) -> list[Rule]:
     """
     if not path.is_file():
         return []
-    return parse_codeowners(path.read_text(encoding="utf-8", errors="replace"))
+    # utf-8-sig: a BOM would otherwise glue onto the first line's pattern.
+    return parse_codeowners(path.read_text(encoding="utf-8-sig", errors="replace"))
 
 
 def owners_for(rules: Sequence[Rule], path: str) -> tuple[str, ...] | None:

@@ -130,6 +130,17 @@ def test_an_unescaped_bracket_line_is_dropped_so_the_earlier_owner_gates() -> No
     text = "* @alice\n/app/[slug]/ @bob\n"
     assert [r.pattern for r in path_owners.parse_codeowners(text)] == ["*"]
     assert _owners(text, "app/[slug]/page.tsx") == ("alice",)
+    rules = path_owners.parse_codeowners(text)
+    status = path_owners.ownership_status(
+        rules, ["app/[slug]/page.tsx"], "carol", set(), changed_files=1
+    )
+    assert status is not None and status[0] == "failure"
+    assert "@alice" in status[1] and "@bob" not in status[1]
+
+
+def test_an_unescaped_bracket_team_line_is_dropped_too() -> None:
+    """Dropped, not delegated: the earlier user rule still gates the path."""
+    assert _owners("* @alice\n/app/[x]/ @org/team\n", "app/[x]/a.ts") == ("alice",)
 
 
 def test_escaped_brackets_match_literally() -> None:
@@ -165,6 +176,22 @@ def test_escapes_are_literal() -> None:
     assert _owners("My\\ Documents/ @bob\n", "My Documents/a.txt") == ("bob",)
     assert _owners("win\\\\path @bob\n", "win\\path") == ("bob",)
     assert _owners("/src/C\\#/ @bob\n", "src/C#/x.cs") == ("bob",)
+    assert _owners("foo\\\\# c @bob\n", "foo\\") is None  # ``\\`` then a comment
+
+
+def test_a_pattern_starting_with_an_escaped_hash_is_dropped() -> None:
+    """GitHub's docs: escaping a leading ``#`` to make it a pattern doesn't work."""
+    text = "* @alice\n\\#notes @bob\n"
+    assert [r.pattern for r in path_owners.parse_codeowners(text)] == ["*"]
+    assert _owners(text, "#notes") == ("alice",)
+
+
+def test_a_bom_does_not_disable_the_first_line(tmp_path: Path) -> None:
+    """A UTF-8 BOM must not glue onto ``*`` and leave every path ungated."""
+    file = tmp_path / "CODEOWNERS"
+    file.write_bytes("\ufeff* @alice\n".encode())
+    rules = path_owners.load_rules(file)
+    assert path_owners.owners_for(rules, "src/a.py") == ("alice",)
 
 
 def test_an_unescaped_hash_still_starts_a_comment() -> None:
