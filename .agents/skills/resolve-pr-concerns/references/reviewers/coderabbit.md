@@ -232,10 +232,12 @@ prose names no vendor; read this file before interpreting a review when
   finished (later fix commits are re-checked locally and on the threads); with
   `local_review` null it also needs a verdict on the current head. Open CodeRabbit
   threads block the merge through the ruleset's required conversation resolution
-  when the default branch's rules require it, not through `review-gate` (resolving
-  a thread fires no Actions event, so a gate counting them lags); otherwise
+  when the base branch's rules require it, not through `review-gate` (resolving a
+  thread fires no Actions event, so a gate counting them lags); otherwise
   `review-gate` itself waits for them, and its periodic sweep clears it once they
-  are resolved.
+  are resolved. Only repository rulesets are read: with classic branch
+  protection's conversation-resolution setting alone, the gate also waits on the
+  threads.
 - **(observed)** Logins: `coderabbitai[bot]` on REST reviews/comments,
   `coderabbitai` as the GraphQL thread author — both listed in `bot_logins`.
 - **(observed)** Findings: a review whose body starts
@@ -368,10 +370,12 @@ If the default branch has a CODEOWNERS file (`.github/CODEOWNERS`, `CODEOWNERS` 
 `docs/CODEOWNERS`), `review-gate` also fails while a changed path's owner hasn't
 approved the head (`@<owner> must approve: …`), whatever CodeRabbit's verdict. It
 resolves user logins only: a CODEOWNERS line naming a team (`@org/team`) or an email
-owner, alone or beside users, is skipped by this gate (as is a line with `!`, `[...]`
-or `\` in its pattern) and its paths are left to GitHub's own "Require review from
-Code Owners" rule, so turn that rule on if you rely on team owners. Without a
-CODEOWNERS file, or with one naming no user owner, the ownership half does nothing.
+owner, alone or beside users, is skipped by this gate and its paths are left to
+GitHub's own "Require review from Code Owners" rule, so turn that rule on if you rely
+on team owners. A line GitHub itself skips (an unescaped `[` or `]`, a bad `\`
+escape, `***`, a malformed owner) is ignored as GitHub ignores it, so an earlier line
+gates its paths. Without a CODEOWNERS file, or with one naming no user owner, the
+ownership half does nothing.
 
 ## Threads
 

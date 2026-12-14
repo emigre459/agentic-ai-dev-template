@@ -1,8 +1,9 @@
 # Vendor-neutral review gate. Posts the `review-gate` commit status: green only
 # when the configured PR reviewer (.github/pr-reviewer.json) reviewed the current
-# head AND finished its final full review, AND (when the default branch has a
-# CODEOWNERS file naming user owners) every changed path's owner approved the head
-# unless the author owns it. With no reviewer (`"active": null`) such a CODEOWNERS
+# head AND finished its final full review, AND (unless the PR base branch's
+# rulesets require conversation resolution) none of its threads is open, AND (when
+# the default branch has a CODEOWNERS file naming user owners) every changed path's
+# owner approved the head unless the author owns it. With no reviewer (`"active": null`) such a CODEOWNERS
 # file alone turns the status on as the ownership half only; with neither, nothing
 # is posted. Team/email owners are left to GitHub's code-owner rule. Require
 # `review-gate` in the main ruleset once a reviewer is installed (or a CODEOWNERS

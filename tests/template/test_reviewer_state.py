@@ -2162,6 +2162,38 @@ def test_synthetic_collect_state_a_trigger_older_than_the_head_is_not_running(
     assert state["needs_trigger"] is True
 
 
+def test_synthetic_no_carry_before_the_head_has_a_status(monkeypatch: Any) -> None:
+    """Commit before the trigger, push after it: no status yet means no carry.
+
+    With no status the trigger can't be placed, so the old verdict must not carry
+    (the transient green).
+    """
+    state = _state_as_of(monkeypatch, "11:40:00", HEAD_NO_CHANGES, statuses=[])
+    assert state["incremental_review_on_head"] is False
+    assert state["verdict"] == "none"
+    assert state["verdict_carried_from"] is None
+    assert state["needs_trigger"] is True
+
+
+def test_synthetic_a_running_review_needs_a_head_status_too(monkeypatch: Any) -> None:
+    state = _state_as_of(monkeypatch, "11:29:00", HEAD_NO_CHANGES, statuses=[])
+    assert state["review_running"] is False
+    assert state["needs_trigger"] is True
+
+
+def test_a_verdict_review_of_the_head_is_on_head_without_a_status(
+    monkeypatch: Any,
+) -> None:
+    """The no-status escape arm.
+
+    A verdict-bearing review of the head after the trigger proves the request
+    reached it, whatever the missing status says.
+    """
+    state = _state_as_of(monkeypatch, "12:15:00", HEAD_NO_CHANGES, statuses=[])
+    assert state["head_first_status_at"] is None
+    assert state["incremental_review_on_head"] is True
+
+
 def test_synthetic_collect_state_case_4_passes_the_reviewed_head(
     monkeypatch: Any,
 ) -> None:
@@ -2367,7 +2399,13 @@ def test_carry_forward_skips_an_earlier_commit_with_no_verdict(
     monkeypatch.setattr(
         reviewer_state,
         "_gh_json",
-        _fake_gh_timeline(comments, reviews, c, "2026-01-15T10:15:00Z", []),
+        _fake_gh_timeline(
+            comments,
+            reviews,
+            c,
+            "2026-01-15T10:15:00Z",
+            [{"created_at": "2026-01-15T10:16:00Z", "context": "review-gate"}],
+        ),
     )
     state = reviewer_state.collect_state("owner/repo", 1, CODERABBIT_PR)
     assert state["incremental_review_outcome"] == "no_changes"
@@ -2463,3 +2501,179 @@ def test_collect_state_with_the_shipped_config_reports_no_reviewer(
         assert state["incremental_review_on_head"] is False
         assert state["review_running"] is False
         assert state["unthreaded_findings"] == []
+
+
+# --- Review-thread pagination ------------------------------------------------
+
+
+def _threads_page(nodes: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "headRefOid": "abc123",
+                    "mergeStateStatus": "CLEAN",
+                    "reviewThreads": {"nodes": nodes},
+                }
+            }
+        }
+    }
+
+
+def _paged_gh(threads_result: Any, graphql_calls: list[list[str]]) -> Any:
+    def _gh_json(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
+        if "graphql" in args:
+            graphql_calls.append(list(args))
+            return threads_result
+        return []
+
+    return _gh_json
+
+
+def test_the_threads_query_pages_with_a_cursor() -> None:
+    requested = {line.strip() for line in reviewer_state._THREADS_QUERY.splitlines()}
+    assert "reviewThreads(first:100, after:$endCursor) {" in requested
+    assert "pageInfo { hasNextPage endCursor }" in requested
+
+
+def test_collect_state_reads_the_101st_thread(monkeypatch: Any) -> None:
+    """A finding past the first 100 threads is still an open finding."""
+    resolved = [_thread(True) for _ in range(100)]
+    later = _threads_page([_thread(False)])
+    pull = later["data"]["repository"]["pullRequest"]
+    pull["headRefOid"], pull["mergeStateStatus"] = "other456", "DIRTY"
+    pages = [_threads_page(resolved), later]
+    calls: list[list[str]] = []
+    monkeypatch.setattr(reviewer_state, "_gh_json", _paged_gh(pages, calls))
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert "--paginate" in calls[0]
+    assert state["head_sha"] == "abc123"
+    assert state["merge_state_status"] == "CLEAN"
+    assert len(state["open_findings"]) == 1
+    assert state["unresolved_thread_total"] == 1
+
+
+def test_collect_state_still_reads_a_single_page(monkeypatch: Any) -> None:
+    calls: list[list[str]] = []
+    page = _threads_page([_thread(False)])
+    monkeypatch.setattr(reviewer_state, "_gh_json", _paged_gh(page, calls))
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert state["head_sha"] == "abc123"
+    assert len(state["open_findings"]) == 1
+    assert state["unresolved_thread_total"] == 1
+
+
+# --- Thread-index lag, base branch, login forms (#141 review) -----------------
+
+
+def _review_comment(
+    cid: int, login: str = "cursor[bot]", reply_to: int | None = None
+) -> dict[str, Any]:
+    return {
+        "id": cid,
+        "pull_request_review_id": 900,
+        "in_reply_to_id": reply_to,
+        "user": {"login": login},
+    }
+
+
+def _indexed(cid: int, login: str = "cursor") -> dict[str, Any]:
+    thread = _thread(False, login=login)
+    thread["comments"]["nodes"][0]["databaseId"] = cid
+    return thread
+
+
+def test_the_threads_query_reads_the_base_and_each_root_comment_id() -> None:
+    requested = {line.strip() for line in reviewer_state._THREADS_QUERY.splitlines()}
+    assert "baseRefName" in requested
+    assert "nodes { databaseId author { login } path line body }" in requested
+
+
+def test_review_comments_with_no_indexed_thread_are_counted() -> None:
+    """REST lists a review's comments at once; the GraphQL index lags them."""
+    comments = [_review_comment(1), _review_comment(2), _review_comment(3)]
+    assert reviewer_state.unindexed_review_threads(comments, [], BUGBOT) == 3
+
+
+def test_indexed_replies_and_other_authors_are_not_unindexed() -> None:
+    comments = [
+        _review_comment(1),  # indexed below
+        _review_comment(2, reply_to=1),  # a reply starts no thread
+        _review_comment(3, login="octocat"),  # not the reviewer's
+        {"id": 4, "pull_request_review_id": None, "user": {"login": "cursor[bot]"}},
+    ]
+    assert reviewer_state.unindexed_review_threads(comments, [_indexed(1)], BUGBOT) == 0
+
+
+def test_collect_state_reports_unindexed_threads_and_the_base(
+    monkeypatch: Any,
+) -> None:
+    """The verdict reads REST's 3 comments while the thread index still lists none."""
+    page = _threads_page([])
+    page["data"]["repository"]["pullRequest"]["baseRefName"] = "release/1.x"
+    rest = [_review_comment(1), _review_comment(2), _review_comment(3)]
+
+    def _gh(args: list[str]) -> Any:
+        if "graphql" in args and any("checkSuites" in a for a in args):
+            return {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
+        if "graphql" in args:
+            return page
+        if any(a.endswith("pulls/7/comments") for a in args):
+            return rest
+        return []
+
+    monkeypatch.setattr(reviewer_state, "_gh_json", _gh)
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert state["open_findings"] == []
+    assert state["unindexed_threads"] == 3
+    assert state["base_ref"] == "release/1.x"
+
+
+@pytest.mark.parametrize(
+    ("listed", "author"),
+    [("acme[bot]", "acme"), ("acme", "acme[bot]")],
+    ids=["rest-form-listed", "graphql-form-listed"],
+)
+def test_open_findings_match_either_login_form(listed: str, author: str) -> None:
+    """An adapter listing one form still sees threads the other form authored."""
+    adapter = BUGBOT._replace(bot_logins=frozenset({listed}))
+    assert len(open_findings([_thread(False, login=author)], adapter)) == 1
+    comments = [_review_comment(1, login=author)]
+    assert reviewer_state.unindexed_review_threads(comments, [], adapter) == 1
+
+
+def test_gh_json_returns_each_graphql_page(monkeypatch: Any) -> None:
+    """``--paginate`` on GraphQL prints one object per page; every page is kept."""
+    one = json.dumps(_threads_page([_thread(True)]))
+    two = json.dumps(_threads_page([_thread(False)]))
+    monkeypatch.setattr(reviewer_state.subprocess, "run", _fake_run(f"{one}\n{two}\n"))
+    pages = reviewer_state._gh_json(["api", "graphql", "--paginate"])
+    assert isinstance(pages, list) and len(pages) == 2
+
+
+def test_collect_state_reads_threads_from_every_printed_page(monkeypatch: Any) -> None:
+    """End to end through ``subprocess.run``: page two's thread is an open finding."""
+    one = json.dumps(_threads_page([_thread(True)]))
+    two = json.dumps(_threads_page([_thread(False)]))
+    graphql = f"{one}\n{two}\n"
+
+    def _run(argv: list[str], **kwargs: Any) -> Any:
+        class _Done:
+            pass
+
+        done = _Done()
+        if "graphql" in argv and not any("checkSuites" in a for a in argv):
+            done.stdout = graphql  # type: ignore[attr-defined]
+        elif "graphql" in argv:
+            done.stdout = json.dumps(  # type: ignore[attr-defined]
+                {"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}
+            )
+        else:
+            done.stdout = "[]"  # type: ignore[attr-defined]
+        return done
+
+    monkeypatch.setattr(reviewer_state.subprocess, "run", _run)
+    state = reviewer_state.collect_state("octo/example", 7, BUGBOT)
+    assert len(state["open_findings"]) == 1

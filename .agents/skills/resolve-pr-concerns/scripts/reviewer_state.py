@@ -14,6 +14,10 @@ those always looks empty.
 Also returns ``merge_state_status``, despite the module's name, so one call hands an
 agent everything it needs to decide its next step (a ``BEHIND`` base is one of them).
 ``UNKNOWN`` means "not computed yet, or already merged" -- never "not BEHIND".
+``base_ref`` is the PR's base branch, whose rules decide whether review threads must
+resolve. ``unindexed_threads`` counts the reviewer's review comments that GraphQL's
+thread index doesn't list yet: REST has them as soon as the review is submitted, the
+index seconds later, so ``open_findings`` can't count them until it catches up.
 
 Also returns ``final_review_outcome``: the reviewer's one final full review, requested
 with the adapter's ``final_review_comment`` once incremental reviews are clean. It is
@@ -53,8 +57,10 @@ trigger comment (``finished``, ``no_changes``, ``failed``, ``not_completed``,
 ``pending``, or ``not_requested`` / ``not_tracked``), read from its command replies.
 ``incremental_review_on_head`` says whether that request covered the current head
 (it was posted once the head reached the PR, by ``head_committed_at`` and
-``head_first_status_at``), and ``review_running`` that it is still running on this
-head, so ``needs_trigger`` stays false instead of stacking a second request.
+``head_first_status_at``; before the head has any commit status, timing can't place
+it, and only a verdict review of the head posted after the request does), and
+``review_running`` that it is still running on this head, so ``needs_trigger`` stays
+false instead of stacking a second request.
 Its signals count only reviews and checks on the current head commit.
 
 Also returns ``round_budget``: the PR's incremental review rounds (exact trigger
@@ -968,10 +974,11 @@ def load_reviewer(
 
 
 _THREADS_QUERY = """
-query($owner:String!, $name:String!, $pr:Int!) {
+query($owner:String!, $name:String!, $pr:Int!, $endCursor:String) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$pr) {
       headRefOid
+      baseRefName
       mergeStateStatus
       commits(last: 1) {
         nodes { commit { committedDate } }
@@ -981,12 +988,15 @@ query($owner:String!, $name:String!, $pr:Int!) {
       prCommits: commits(last: 100) {
         nodes { commit { oid } }
       }
-      reviewThreads(first:100) {
+      # Only reviewThreads may carry pageInfo: gh --paginate follows the first
+      # pageInfo it finds, so another connection's would page that one instead.
+      reviewThreads(first:100, after:$endCursor) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           id
           isResolved
           comments(first:1) {
-            nodes { author { login } path line body }
+            nodes { databaseId author { login } path line body }
           }
         }
       }
@@ -1261,10 +1271,26 @@ def thread_verdict(open_count: int) -> tuple[str, int]:
     return ("findings", open_count) if open_count > 0 else ("pass", 0)
 
 
+def _is_reviewer_login(login: str | None, adapter: ReviewerAdapter) -> bool:
+    """Return whether ``login`` is the reviewer's, with or without ``[bot]``.
+
+    GraphQL reports an app's login without the ``[bot]`` suffix that REST adds, so an
+    adapter listing only one form must still match the other.
+    """
+    if not login:
+        return False
+    names = {name.removesuffix("[bot]") for name in adapter.bot_logins}
+    return login.removesuffix("[bot]") in names
+
+
 def open_findings(
     threads: Iterable[Mapping[str, Any]], adapter: ReviewerAdapter
 ) -> list[dict[str, Any]]:
-    """Unresolved inline reviewer findings from GraphQL reviewThreads nodes."""
+    """Unresolved inline reviewer findings from GraphQL reviewThreads nodes.
+
+    The thread's first comment names its author, matched with or without the
+    ``[bot]`` suffix (``_is_reviewer_login``).
+    """
     found: list[dict[str, Any]] = []
     for thread in threads:
         if thread.get("isResolved"):
@@ -1273,7 +1299,7 @@ def open_findings(
         if not nodes:
             continue
         first = nodes[0]
-        if ((first.get("author") or {}).get("login")) not in adapter.bot_logins:
+        if not _is_reviewer_login((first.get("author") or {}).get("login"), adapter):
             continue
         found.append(
             {
@@ -1284,6 +1310,47 @@ def open_findings(
             }
         )
     return found
+
+
+def unindexed_review_threads(
+    review_comments: Iterable[Mapping[str, Any]],
+    threads: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+) -> int:
+    """Return how many of the reviewer's threads the GraphQL index hasn't listed yet.
+
+    Every top-level review comment (REST, complete once its review is submitted)
+    starts a thread, which the GraphQL thread index lists seconds later. A reviewer
+    comment whose id no indexed thread starts with is a thread ``open_findings``
+    can't see yet: until it shows up, its resolution is unknown.
+
+    Parameters
+    ----------
+    review_comments : Iterable[Mapping[str, Any]]
+        The PR's review comments (``GET /pulls/{n}/comments``).
+    threads : Iterable[Mapping[str, Any]]
+        GraphQL reviewThreads nodes, every page.
+    adapter : ReviewerAdapter
+        Configured reviewer adapter.
+
+    Returns
+    -------
+    int
+        The reviewer's top-level review comments with no indexed thread.
+    """
+    indexed = {
+        node.get("databaseId")
+        for thread in threads
+        for node in ((thread.get("comments") or {}).get("nodes") or [])[:1]
+    }
+    return sum(
+        1
+        for comment in review_comments
+        if comment.get("in_reply_to_id") is None
+        and comment.get("pull_request_review_id") is not None
+        and _is_reviewer_login((comment.get("user") or {}).get("login"), adapter)
+        and comment.get("id") not in indexed
+    )
 
 
 def unthreaded_findings(
@@ -3272,6 +3339,13 @@ def _check_shas(
     return [s for s in dict.fromkeys(named) if s and s not in skip]
 
 
+def _graphql_pages(value: Any) -> list[Any]:
+    """Return a ``--paginate`` GraphQL read as a list of its pages."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
 def collect_state(
     repo: str,
     pr: int,
@@ -3302,6 +3376,7 @@ def collect_state(
         [
             "api",
             "graphql",
+            "--paginate",
             "-f",
             f"query={_THREADS_QUERY}",
             "-F",
@@ -3312,7 +3387,9 @@ def collect_state(
             f"pr={pr}",
         ]
     )
-    pull = graph["data"]["repository"]["pullRequest"]
+    pages = _graphql_pages(graph)
+    # Everything but the threads is read from page one: later pages repeat it.
+    pull = pages[0]["data"]["repository"]["pullRequest"]
     head_sha = pull["headRefOid"]
     commit_nodes = (pull.get("commits") or {}).get("nodes") or []
     committed_at = (
@@ -3320,7 +3397,10 @@ def collect_state(
         if commit_nodes
         else ""
     )
-    threads = pull["reviewThreads"]["nodes"]
+    connections = (
+        page["data"]["repository"]["pullRequest"]["reviewThreads"] for page in pages
+    )
+    threads = [node for conn in connections for node in conn["nodes"]]
     raw_reviews = (
         _gh_json(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"]) or []
     )
@@ -3331,9 +3411,10 @@ def collect_state(
     )
     # The reviews' own comments: complete when a review is submitted, while the
     # thread index above can lag it by seconds.
-    commented = review_comment_counts(
+    review_comments: list[Any] = (
         _gh_json(["api", f"repos/{repo}/pulls/{pr}/comments", "--paginate"]) or []
     )
+    commented = review_comment_counts(review_comments)
     reviews = list(raw_reviews)
     if adapter.summary_in_issue_comments:
         # Some reviewers post a clean re-review as an empty review and keep the
@@ -3343,14 +3424,19 @@ def collect_state(
     # push's: a commit made, then a trigger posted, then the push, would read as
     # "requested after the head". The head's first commit status is posted after the
     # push (the review gate posts one on every push), so the later of the two bounds
-    # it. Only a reviewer whose replies are tracked needs it.
+    # it. Only a reviewer whose replies are tracked needs it. On the gate's first
+    # read of a new head there is no status yet, so the commit time alone would
+    # place an earlier trigger on the head; with none, timing can't place the
+    # request and only a verdict review of the head can (below).
     first_status = ""
+    no_head_status = False
     if adapter.incremental_review_done_pattern is not None:
         statuses = (
             _gh_json(["api", f"repos/{repo}/commits/{head_sha}/statuses", "--paginate"])
             or []
         )
         first_status = min((st.get("created_at") or "" for st in statuses), default="")
+        no_head_status = not statuses
     head_at = max(committed_at, first_status)
     checks, check_signal = fetch_check_events(
         repo,
@@ -3381,6 +3467,7 @@ def collect_state(
         else windows
     )
     findings = open_findings(threads, adapter)
+    unindexed = unindexed_review_threads(review_comments, threads, adapter)
     unthreaded = unthreaded_findings(raw_reviews, comments, head_sha, adapter)
 
     verdict, count = review_verdict(reviews, head_sha, adapter, vouching, commented)
@@ -3405,7 +3492,7 @@ def collect_state(
     # Not a verdict-less one: those also hold thread replies.
     requested = incremental.requested_at
     on_head = requested is not None and (
-        requested >= head_at
+        (not no_head_status and requested >= head_at)
         or bool(_verdict_review_since(raw_reviews, head_sha, requested, adapter))
     )
     carried_from: str | None = None
@@ -3442,6 +3529,8 @@ def collect_state(
         # UNKNOWN when GitHub has not computed it yet, or when the PR is MERGED.
         # Treat UNKNOWN as "do not act", never as "not BEHIND".
         "merge_state_status": pull["mergeStateStatus"],
+        # The PR's base branch: its rules decide whether threads must resolve.
+        "base_ref": pull.get("baseRefName"),
         "reviewer": adapter.key,
         "reviewer_name": adapter.display_name,
         "check_name": adapter.check_name,
@@ -3458,6 +3547,8 @@ def collect_state(
         "verdict_carried_from": carried_from,
         "verdict_carry_reason": carry_reason,
         "open_findings": findings,
+        # Reviewer threads the GraphQL index hasn't listed yet (REST has them).
+        "unindexed_threads": unindexed,
         "unresolved_thread_total": unresolved_total,
         "incremental_review_outcome": incremental.outcome,
         "incremental_review_on_head": on_head,
