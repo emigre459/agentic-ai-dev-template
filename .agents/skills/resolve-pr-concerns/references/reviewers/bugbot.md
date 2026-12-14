@@ -115,6 +115,10 @@ does nothing.
 - `self_resolves_threads: true` — Bugbot resolves its own addressed threads once a
   later push fixes them (observed on real PRs). `resolve-pr-concerns` Step 4d still
   replies with the fix SHA; if the bot already resolved the thread, don't re-open it.
+- When the base branch's rulesets don't require conversation resolution,
+  `review-gate` fails with `N Cursor Bugbot thread(s) still open` while any of its
+  threads is open. Once Bugbot resolves its own, the gate clears on the next event
+  that re-runs it, or at the latest on its periodic sweep.
 
 ## Config
 

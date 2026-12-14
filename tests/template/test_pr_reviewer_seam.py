@@ -619,13 +619,13 @@ def test_review_gate_leaves_reviewer_threads_to_the_ruleset(path: Path) -> None:
     text = _flat(path)
     assert "thread is resolved" not in text
     assert "thread resolved" not in text
-    assert "required conversation resolution when the default branch's" in text
+    assert "required conversation resolution when the base branch's" in text
     assert "`review-gate` itself waits for them" in text
 
 
 def test_local_rounds_name_the_ruleset_as_the_thread_gate() -> None:
     section = _section(_flat(_SKILL), "### Local review rounds")
-    assert "when the default branch's rules require conversation resolution" in section
+    assert "when the base branch's rules require conversation resolution" in section
     assert "`review-gate` itself waits for them" in section
 
 
