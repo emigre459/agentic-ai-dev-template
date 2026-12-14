@@ -316,12 +316,14 @@ reproduces the behavior from before completion signals, completion and verdict a
   finished check whose title or description says it didn't review.
   `auto_skip_pattern` (optional, no default) marks a skipped check whose title or
   description says it skipped an *automatic* review, such as the one a push or a
-  PR opening starts when the repo turned automatic reviews off. Such a check never
-  answers a review request: the next check or a review decides, and until then the
-  request is `pending`. The shipped CodeRabbit adapter sets it to
-  `(?i)automatic reviews are disabled`; add it to the `check` entry of a repo's
-  own adapter once its skills include it (an older `reviewer_state.py` rejects the
-  unknown key).
+  PR opening starts when the repo turned automatic reviews off. It acts only on a
+  check that already reads as a skip (a `SKIPPED` conclusion, or a match for
+  `not_reviewed_pattern`). Such a check never answers a review request: the next
+  check or a review decides, and until then the request is `pending`. The shipped
+  CodeRabbit adapter sets it to `(?i)automatic reviews are disabled`. Add it to a
+  repo's own adapter only in the change that updates its skills to a release that
+  supports it: an older `reviewer_state.py` fails on the unknown key, which breaks
+  every run.
 - `{"type": "review"}`: a submitted reviewer review with text.
 
 A reply that matches a reply pattern still decides first. Reading check runs needs

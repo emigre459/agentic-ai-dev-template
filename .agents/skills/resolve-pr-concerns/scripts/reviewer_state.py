@@ -28,9 +28,10 @@ posts no "finished" reply still finishes; ``[]`` turns the completion signals of
 and the thread-count verdict below with them (the pre-#156 behavior). A
 request's signal window runs to the next request of either kind. A skipped check
 whose title (a status's description) matches the optional ``auto_skip_pattern``
-skipped an automatic review (a push with auto-review off), so no window counts it. When the earliest
-check in it ended failed, not reviewed or neutral, only reviews submitted before
-that check completed can finish the request. A review submitted while a check that
+skipped an automatic review (a PR opening or push with automatic reviews off), so
+no window counts it. When the earliest check in a window ended failed, not
+reviewed or neutral, only reviews submitted before that check completed can finish
+the request. A review submitted while a check that
 started before the window was still running on its commit belongs to that earlier
 run, not this request. When another command's request is still unanswered just
 before this one, or another command's reply is in the window, signals don't decide
@@ -436,9 +437,9 @@ class CheckSignalSpec(NamedTuple):
     ``name`` is the check or status context, ``sources`` which GitHub records to
     read it from, and ``not_reviewed_pattern`` matches the title or description of a
     run that finished without reviewing (skipped, rate limited).
-    ``auto_skip_pattern`` (optional, no default) matches the text of a skip of an
-    *automatic* review, such as one a push starts when the repo turned automatic
-    reviews off: that check never answers a review request.
+    ``auto_skip_pattern`` (optional; ``None`` marks nothing) matches the text of a
+    skip of an *automatic* review, such as one a PR opening or push starts when the
+    repo turned automatic reviews off: that check never answers a review request.
     """
 
     name: str
@@ -517,7 +518,7 @@ def _load_check_signal(
 def _load_auto_skip(
     path: Path, key: str, entry: Mapping[str, Any]
 ) -> re.Pattern[str] | None:
-    """Compile the check entry's optional ``auto_skip_pattern`` (absent or null: none)."""
+    """Compile the check entry's optional ``auto_skip_pattern`` (absent/null: none)."""
     text = entry.get("auto_skip_pattern")
     if text is None:
         return None
@@ -2312,16 +2313,17 @@ def signal_outcome(
     one leaves the request ``pending``). One exception: when that earliest check is
     ``not_reviewed`` (a skip) and a later check anchored in the window on the
     *same commit* started once it completed and did not also skip, that later run
-    is the request's own (something else, such as a draft marked ready, skipped
-    the head first). It decides instead, and a review on that commit submitted
+    is the request's own (something else skipped the head first: the fallback for
+    an adapter with no ``auto_skip_pattern``, or a skip it doesn't match). It
+    decides instead, and a review on that commit submitted
     while it ran also finishes the request. A ``failed`` or ``ignored`` (neutral)
     check still closes the window, and a run on another commit (a push) never
     reopens it. A rate-limited check that passes with a title matching
     ``not_reviewed_pattern`` is a skip, not a neutral one. A check marked
-    ``auto_skip`` (a skip of an automatic review, such as a push's when the repo
-    turned automatic reviews off) is left out of the window altogether: it neither
-    decides the request nor closes the window, so with nothing else the request
-    stays ``pending``.
+    ``auto_skip`` (a skip of an automatic review, such as a PR opening's or push's
+    when the repo turned automatic reviews off) is left out of every window: it
+    neither decides the request, closes the window, nor claims a review as an
+    earlier run, so with nothing else the request stays ``pending``.
 
     Parameters
     ----------
@@ -2344,7 +2346,6 @@ def signal_outcome(
         ``pending`` (a running or ignored check, or no signal yet).
     """
     signals = adapter.completion_signals
-    # A skip of an automatic review (a push with auto-review off) answers no request.
     anchored = [
         c
         for c in checks
@@ -2359,14 +2360,19 @@ def signal_outcome(
     follow_up = None
     if first is not None and first.outcome in ("failed", "not_reviewed", "ignored"):
         cutoff = first.completed_at or first.anchor
-        # Unless a run on the same commit follows a skip: another event (a draft
-        # marked ready) can skip the head just before the requested run reviews it.
+        # Unless a run on the same commit follows a skip: another event can skip the
+        # head just before the requested run reviews it (the fallback when the
+        # adapter's auto_skip_pattern is unset or doesn't match that skip).
         if first.outcome == "not_reviewed":
             follow_up = _follow_up(first, cutoff, anchored)
     deciding = follow_up or first
     # A run that started before the window and was still going when a review landed
     # (a request just before this one, an auto-review on a push) submitted it.
-    earlier = [c for c in checks if signals.check is not None and c.anchor < start]
+    earlier = [
+        c
+        for c in checks
+        if signals.check is not None and not c.auto_skip and c.anchor < start
+    ]
     if signals.review:
         landed = [
             submitted

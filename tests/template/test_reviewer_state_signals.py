@@ -1123,12 +1123,99 @@ def test_an_auto_skip_does_not_close_the_window_to_a_later_review() -> None:
     assert _final([_command(REQUEST)], [_LATER_REVIEW], [_AUTO]) == "finished"
 
 
-def test_an_unmarked_skip_still_fails_the_request() -> None:
-    """A skip of the request's own run (no auto-skip text) reads as today."""
+def test_an_unmarked_skip_still_answers_the_request() -> None:
+    """A skip without the auto-skip mark is the request's own: failed / not_completed."""
     skip = _AUTO._replace(auto_skip=False)
     assert _final([_command(REQUEST)], [], [skip]) == "failed"
     trigger = _incremental([_command(REQUEST, _TRIGGER)], checks=[skip])
     assert trigger.outcome == "not_completed"
+
+
+_H1, _H2 = "1" * 40, "2" * 40
+
+
+@pytest.mark.parametrize(
+    ("marked", "outcome"), [(True, "finished"), (False, "not_reviewed")]
+)
+def test_an_auto_skip_on_a_pushed_commit_leaves_the_requested_run_to_decide(
+    marked: bool, outcome: str
+) -> None:
+    """A push's skip on H2 lands before the request's own run on H1 starts.
+
+    On different commits the follow-up rule can't help: only the mark keeps the
+    push's skip from answering the request.
+    """
+    skip = CheckEvent(
+        _H2,
+        "check_run",
+        "2026-12-01T10:00:03Z",
+        "2026-12-01T10:00:03Z",
+        "not_reviewed",
+        marked,
+    )
+    run = CheckEvent(_H1, "check_run", ANCHOR, DONE, "finished")
+    result = reviewer_state.signal_outcome(REQUEST, None, [], [skip, run], CODERABBIT)
+    assert result.outcome == outcome
+
+
+def test_an_auto_skip_started_before_the_request_does_not_claim_its_review() -> None:
+    """A skip reviews nothing, so it never submitted a review that lands later."""
+    skip = CheckEvent(
+        "abc123",
+        "check_run",
+        "2026-12-01T09:59:58Z",
+        "2026-12-01T10:00:10Z",
+        "not_reviewed",
+        True,
+    )
+    review = _rabbit(_V2_FINDINGS, submitted="2026-12-01T10:00:05Z")
+    result = reviewer_state.signal_outcome(REQUEST, None, [review], [skip], CODERABBIT)
+    assert result == SignalResult("finished", review["submitted_at"])
+
+
+_AFTER_AUTO = "2026-12-01T10:00:20Z"
+
+
+@pytest.mark.parametrize(
+    ("after", "final", "trigger"),
+    [
+        (
+            _check("not_reviewed", anchor=_AFTER_AUTO, completed=_AFTER_AUTO),
+            "failed",
+            "not_completed",
+        ),
+        (_check("failed"), "failed", "failed"),
+        (_check("ignored"), "pending", "pending"),
+    ],
+)
+def test_a_real_answer_after_an_auto_skip_still_decides(
+    after: Any, final: str, trigger: str
+) -> None:
+    """An auto-skip before the request's own check never softens what that check says."""
+    assert _final([_command(REQUEST)], [], [_AUTO, after]) == final
+    result = _incremental([_command(REQUEST, _TRIGGER)], checks=[_AUTO, after])
+    assert result.outcome == trigger
+
+
+def test_a_neutral_check_after_an_auto_skip_still_closes_the_window() -> None:
+    neutral = _check("ignored", completed="2026-12-01T10:00:30Z")
+    assert _final([_command(REQUEST)], [_LATER_REVIEW], [_AUTO, neutral]) == "pending"
+
+
+# Two requests of different kinds with an auto-skip between: the first is left
+# unanswered, so the second can't tell whose run finished. Re-posting breaks the tie.
+_SECOND = "2026-12-01T10:01:00Z"
+_SECOND_RUN = _check(anchor="2026-12-01T10:01:20Z", completed=DONE)
+
+
+def test_a_trigger_left_unanswered_by_an_auto_skip_holds_the_next_full_review() -> None:
+    comments = [_command(REQUEST, _TRIGGER), _command(_SECOND)]
+    assert _final(comments, [], [_AUTO, _SECOND_RUN]) == "pending"
+
+
+def test_a_full_review_left_unanswered_by_an_auto_skip_holds_the_next_trigger() -> None:
+    comments = [_command(REQUEST), _command(_SECOND, _TRIGGER)]
+    assert _incremental(comments, checks=[_AUTO, _SECOND_RUN]).outcome == "pending"
 
 
 # The card's own timeline (#159), as GitHub records it.
@@ -1381,6 +1468,40 @@ def test_a_trigger_the_guard_holds_reports_it_is_ambiguous(
     assert state["incremental_review_ambiguous"] is True
     assert state["final_review_outcome"] == "pending"
     assert state["final_review_ambiguous"] is False
+
+
+def test_collect_state_reads_the_cards_auto_skip_as_pending(monkeypatch: Any) -> None:
+    """The shipped adapter and the checks query's ``title`` carry the mark end to end."""
+    skip = _run(
+        conclusion="SKIPPED",
+        title=_AUTO_SKIP_TITLE,
+        started="2026-12-01T10:00:03Z",
+        completed="2026-12-01T10:00:03Z",
+    )
+    fake = _gh_fake(comments=[_command(REQUEST)], checks_by_sha={HEAD: [skip]})
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["final_review_outcome"] == "pending"
+    assert state["final_review_ambiguous"] is False
+    assert state["check_signal"] == {"state": "available"}
+
+
+def test_collect_state_holds_a_full_review_after_an_auto_skipped_trigger(
+    monkeypatch: Any,
+) -> None:
+    skip = _run(
+        conclusion="SKIPPED",
+        title=_AUTO_SKIP_TITLE,
+        started="2026-12-01T10:00:03Z",
+        completed="2026-12-01T10:00:03Z",
+    )
+    run = _run(started="2026-12-01T10:01:20Z", completed=DONE)
+    comments = [_command(REQUEST, _TRIGGER), _command("2026-12-01T10:01:00Z")]
+    fake = _gh_fake(comments=comments, checks_by_sha={HEAD: [skip, run]})
+    monkeypatch.setattr(reviewer_state, "_gh_json", fake)
+    state = reviewer_state.collect_state("octo/example", 7, CODERABBIT)
+    assert state["final_review_outcome"] == "pending"
+    assert state["final_review_ambiguous"] is True
 
 
 @pytest.mark.parametrize(
