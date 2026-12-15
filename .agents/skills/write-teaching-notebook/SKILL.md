@@ -52,8 +52,9 @@ because Jupyter won't open a hidden path), fill it in, and commit it **without
 outputs**. The check fails on any `raise NotImplementedError(...)` you leave.
 
 The structure borrows the shape of the `explain-diff-merge-review` page: what was
-asked, what changed, the calls made, what isn't covered. Read that skill for the
-"calls made" mindset; don't copy its HTML.
+asked, what changed, the calls made, what isn't covered. Don't copy its HTML. For
+"the calls made", name each choice the change made, the alternative it rejected, and
+what would show the choice was wrong.
 
 ## Structure, top to bottom
 
