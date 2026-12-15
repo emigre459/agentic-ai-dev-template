@@ -41,8 +41,11 @@ ship it. Reading repo-owned files (`.agents/rules/`, `.agents/skill-config/`,
 `AGENTS.md`, the `Makefile`) is fine; they belong to the repo, not to a skill.
 
 A copied script that runs a command the agent must not be prompted for gets its
-exact command in that skill's `allowed-tools`. A downstream repo's
-`.claude/settings.json` is its own, and a skills bump doesn't add allow entries to it.
+exact command in that skill's `allowed-tools`, and the release notes name the allow
+entry for downstream repos. A downstream repo's `.claude/settings.json` is its own,
+and a skills bump doesn't add allow entries to it. `allowed-tools` covers only
+Claude Code, and only for the turn that invokes the skill; the command gate and
+other harnesses read the settings.
 
 ## Enforcement
 

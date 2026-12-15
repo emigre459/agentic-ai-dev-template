@@ -46,8 +46,9 @@ bun run vitest run <the test files covering the change>  # React
 Add `make security` when the diff changes Python under `scripts/` or a skill's
 `scripts/` (the security scan covers them). Then push, open the PR, and wait for
 every required status on the PR with `gh pr checks --watch` (or
-`resolve-pr-concerns`' `wait_for_pr_checks.py` when that skill is installed); a
-"ready" claim cites those actual results.
+`resolve-pr-concerns`' `wait_for_pr_checks.py` when that skill is installed). "No
+checks reported" right after a push means they haven't registered yet, not green: run
+it again once they appear. A "ready" claim cites those actual results.
 
 When unsure which list a file belongs to, run the full check.
 
