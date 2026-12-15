@@ -297,7 +297,8 @@ names no file is rejected.
 `display_name`, `notes`, and its review engine: `review_skill`, the skill that reviews
 each round (the template names `superpowers:requesting-code-review`, from
 https://github.com/obra/superpowers), and `fallback_prompt`, used where that skill
-isn't installed; see
+isn't installed. A developer can send their own rounds to another vendor's CLI from an
+uncommitted `.github/pr-reviewer.local.json`; see
 `.agents/skills/resolve-pr-concerns/references/reviewers/harness.md`.)
 
 `review_rounds` caps how many review rounds a PR gets around its one final full
