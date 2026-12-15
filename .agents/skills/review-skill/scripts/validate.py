@@ -823,12 +823,14 @@ def check_external_script_references(skill_dir: Path, body: str) -> None:
 
 # A run of `../` and the folder it lands on (`../other/SKILL.md` -> "../",
 # "other"), either at a path start (not inside `.../` or a URL) or right after a
-# skill-root prefix: `${VAR}/`, `$VAR/`, `<skill-dir>/`, `./` or `skills/<name>/`.
+# skill-root prefix: `${CLAUDE_SKILL_DIR}/`, `$SKILL_DIR/`, `<skill-dir>/`, `./` or
+# `skills/<name>/` (any other placeholder, like `<repo-root>/`, is not the skill).
 # The name ends at `/`, or at `)`, a backtick or a quote that closes a link or a
 # code span (`[x](../other)`, `` `../other` ``); a path followed by a space, as
 # in `git worktree add ../wt main`, is a command argument, not a pointer.
 _PARENT_POINTER_RE = re.compile(
-    r"(?:(?<![\w.:/])|(?P<root>\$\{[^}\s]*\}/|\$\w+/|<[^<>\n]*>/|(?<![\w./])\./"
+    r"(?:(?<![\w.:/])|(?P<root>\$\{CLAUDE_SKILL_DIR\}/|\$(?:CLAUDE_)?SKILL_DIR/"
+    r"|<(?:[\w-]+ )?skill[- ]dir>/|(?<![\w./])\./"
     r"|skills/[^/\s`]+/))"
     r"(?P<dots>(?:\.\./)+)(?P<name>[A-Za-z0-9_][\w.-]*)(?:/|(?=[)`'\"]))"
 )

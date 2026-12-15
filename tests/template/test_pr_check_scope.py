@@ -73,6 +73,10 @@ def test_rule_names_its_wait_and_lock_helpers() -> None:
         in text
     )
     assert "single_flight.py" in text
+    flat = " ".join(text.split())
+    # A conflicting PR runs no CI, so a bare wait would never end.
+    assert "`gh pr view --json mergeStateStatus` (a `CONFLICTING` PR runs no CI" in flat
+    assert "not green" in flat
 
 
 def test_agents_md_routes_the_rule() -> None:

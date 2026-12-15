@@ -210,6 +210,7 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
         "awaiting resolution",
         "mergeStateStatus` first",
         "no checks reported",
+        "all green except `review-gate`",
         '`"kind": "local"`',
         "no final round is recorded on the head",
     ):
