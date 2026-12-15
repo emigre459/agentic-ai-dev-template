@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import select
+import signal
 import subprocess  # nosec B404 -- its exception types, and git in a scratch repo
 import sys
 from pathlib import Path
@@ -557,9 +560,9 @@ def _run_args(config: Path) -> list[str]:
     return ["run-cli", *_plan_args(config)[1:]]
 
 
-def _fake_cli(mode: str, **keys: Any) -> dict[str, Any]:
+def _fake_cli(*args: str, **keys: Any) -> dict[str, Any]:
     script = Path(__file__).parent / "fixtures" / "fake_review_cli.py"
-    cli = {"command": [sys.executable, str(script), mode], **keys}
+    cli = {"command": [sys.executable, str(script), *args], **keys}
     return {"reviewers": {"h": {"cli": cli}}}
 
 
@@ -573,11 +576,19 @@ def test_run_cli_gives_a_real_process_the_request(tmp_path: Path, capsys: Any) -
 
 
 def test_a_timeout_ends_the_clis_children_too(tmp_path: Path, capsys: Any) -> None:
-    """A launcher's child holds the pipe: killing only the launcher would hang."""
-    config = _config(tmp_path)
-    _local(config, _fake_cli("hang", timeout_seconds=1))
+    """A launcher's child would keep reviewing, on the developer's subscription."""
+    config, fifo = _config(tmp_path), tmp_path / "fifo"
+    os.mkfifo(fifo)
+    reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    _local(config, _fake_cli("hang", str(fifo), timeout_seconds=2))
     result, code = _main(capsys, _run_args(config), gh=_gh, git=_git())
-    assert code == 1 and "timed out after 1s" in result["detail"]
+    assert code == 1 and "timed out after 2s" in result["detail"]
+    child = int(os.read(reader, 32))
+    ended, _, _ = select.select([reader], [], [], 10)
+    if not ended:
+        os.kill(child, signal.SIGKILL)
+    os.close(reader)
+    assert ended, "the CLI's child is still running"
 
 
 def test_run_cli_without_a_cli_says_so(tmp_path: Path, capsys: Any) -> None:

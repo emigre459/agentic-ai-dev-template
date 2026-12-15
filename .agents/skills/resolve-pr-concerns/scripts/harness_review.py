@@ -103,8 +103,8 @@ class CliSpec(NamedTuple):
 def _run(argv: Sequence[str], text: str, timeout: float) -> tuple[int, str, str]:
     """Run the developer's CLI in its own process group, which a timeout ends whole.
 
-    A CLI's launcher may start the real program as a child that holds the output
-    pipes: killing only the launcher would leave this waiting for that child.
+    A CLI's launcher may start the real program as a child: killing only the launcher
+    would leave that child reviewing, on the developer's subscription.
     """
     with subprocess.Popen(  # nosec B603 -- argv from the developer's own file
         list(argv),

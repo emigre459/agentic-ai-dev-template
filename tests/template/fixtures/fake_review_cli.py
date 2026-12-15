@@ -1,11 +1,13 @@
 """A stand-in for a vendor's headless reviewer CLI (test_harness_review.py).
 
 ``echo`` answers with one finding whose body is the request it read on stdin.
-``hang`` starts a child that keeps stdout open and outlives it, as a CLI whose
-launcher starts the real program does, then waits for it.
+``hang <fifo>`` starts a child that outlives it, as a CLI whose launcher starts the
+real program does, then waits for it. The child holds the fifo open for writing, so
+its reader sees the end of the file only once the child is gone too.
 """
 
 import json
+import os
 import subprocess
 import sys
 
@@ -14,9 +16,9 @@ if sys.argv[1] == "echo":
     finding = {"severity": "nit", "path": "a.py", "line": 1, "title": "t"}
     print(json.dumps([{**finding, "body": request}]))
 else:
-    # Blocks until it is killed: it reads a pipe nobody writes to.
+    fifo = os.open(sys.argv[2], os.O_WRONLY)
     child = subprocess.Popen(
-        [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE
+        [sys.executable, "-c", "import signal; signal.pause()"], pass_fds=(fifo,)
     )
-    print(child.pid, file=sys.stderr, flush=True)
+    os.write(fifo, str(child.pid).encode())
     child.wait()
