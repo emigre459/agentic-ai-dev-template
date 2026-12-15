@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import select
+import signal
 import subprocess  # nosec B404 -- its exception types, and git in a scratch repo
 import sys
 from pathlib import Path
@@ -359,6 +362,288 @@ def test_parse_of_a_missing_file_is_a_failed_round(tmp_path: Path, capsys: Any) 
     assert code == 1 and "nope.txt" in result["detail"]
 
 
+# --- The per-developer CLI setting ----------------------------------------------
+
+CLI = {"command": ["codex", "exec", "-"]}
+
+
+def _local(config: Path, body: Any) -> Path:
+    path = config.with_name("pr-reviewer.local.json")
+    path.write_text(body if isinstance(body, str) else json.dumps(body))
+    return path
+
+
+def _git(main: Path | None = None, tracked: bool = False) -> Any:
+    """Fake git: whether the local file is tracked, and where the main checkout is."""
+
+    def git(args: Any) -> str:
+        if args[0] == "diff" or "--verify" in args:
+            return _range_git(args)
+        if "ls-files" in args and tracked:
+            return "pr-reviewer.local.json"
+        if "rev-parse" in args and main is not None:
+            return str(main / ".git")
+        raise subprocess.CalledProcessError(1, ["git"])
+
+    return git
+
+
+def _cli(config: Path, git: Any = None) -> Any:
+    adapter = reviewer_state.load_reviewer(config)
+    return harness_review.load_local_cli(config, adapter, git=git or _git())
+
+
+def test_no_local_file_means_no_cli(tmp_path: Path) -> None:
+    assert _cli(_config(tmp_path)) is None
+
+
+def test_a_local_file_names_the_cli(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    _local(config, {"reviewers": {"h": {"cli": CLI}}})
+    assert _cli(config) == harness_review.CliSpec(("codex", "exec", "-"), 900, False)
+
+
+def test_a_local_file_sets_the_timeout_and_the_skill(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    cli = CLI | {"timeout_seconds": 60, "skill": True}
+    _local(config, {"reviewers": {"h": {"cli": cli}}})
+    spec = _cli(config)
+    assert (spec.timeout_seconds, spec.skill) == (60, True)
+
+
+def test_a_worktree_uses_the_main_checkouts_local_file(tmp_path: Path) -> None:
+    """The file is gitignored, so a new worktree never has a copy of its own."""
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    main.mkdir()
+    tree.mkdir()
+    _local(_config(main), {"reviewers": {"h": {"cli": CLI}}})
+    config = _config(tree)
+    assert _cli(config, _git(main)).command == ("codex", "exec", "-")
+    own = {"command": ["claude", "-p"]}
+    _local(config, {"reviewers": {"h": {"cli": own}}})
+    assert _cli(config, _git(main)).command == ("claude", "-p")
+
+
+@pytest.mark.parametrize(
+    ("body", "where"),
+    [
+        ("{", "not valid JSON"),
+        ([], "must be an object"),
+        ({"active": "x"}, "active"),
+        ({"review_rounds": {}}, "review_rounds"),
+        ({"reviewers": {"other": {"cli": CLI}}}, r"reviewers\.other"),
+        ({"reviewers": {"h": {"display_name": "x"}}}, r"reviewers\.h\.display_name"),
+        ({"reviewers": {"h": {"review_skill": None}}}, r"reviewers\.h\.review_skill"),
+        ({"reviewers": {"h": {"cli": {}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": []}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": ["a", ""]}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": "codex"}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": ["a b"]}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": CLI | {"timeout_seconds": 0}}}}, "timeout"),
+        ({"reviewers": {"h": {"cli": CLI | {"timeout_seconds": True}}}}, "timeout"),
+        ({"reviewers": {"h": {"cli": CLI | {"skill": "yes"}}}}, r"cli\.skill"),
+        ({"reviewers": {"h": {"cli": CLI | {"model": "x"}}}}, r"cli\.model"),
+    ],
+)
+def test_a_bad_local_file_is_rejected(tmp_path: Path, body: Any, where: str) -> None:
+    """Only the CLI is per-developer: CI's gate never sees this file."""
+    config = _config(tmp_path)
+    _local(config, body)
+    with pytest.raises(ValueError, match=where):
+        _cli(config)
+
+
+def test_a_committed_local_file_is_refused(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    _local(config, {"reviewers": {"h": {"cli": CLI}}})
+    with pytest.raises(ValueError, match="git rm --cached"):
+        _cli(config, _git(tracked=True))
+
+
+def test_the_template_gitignores_the_local_file() -> None:
+    lines = (_ROOT / ".gitignore").read_text().splitlines()
+    assert ".github/pr-reviewer.local.json" in lines
+
+
+@pytest.mark.parametrize(
+    ("skill", "cli_skill", "engine"),
+    [(SKILL, True, "skill"), (SKILL, False, "prompt"), (None, True, "prompt")],
+)
+def test_plan_gives_the_cli_its_request(
+    tmp_path: Path, capsys: Any, skill: Any, cli_skill: bool, engine: str
+) -> None:
+    """A CLI gets the prompt unless its developer says it can run the skill."""
+    config = _config(tmp_path, review_skill=skill)
+    _local(config, {"reviewers": {"h": {"cli": CLI | {"skill": cli_skill}}}})
+    result, code = _main(capsys, _plan_args(config), gh=_gh, git=_git())
+    assert code == 0
+    assert result["cli"]["command"] == ["codex", "exec", "-"]
+    assert result["requests"]["cli"] == result["requests"][engine]
+
+
+def test_plan_without_a_cli_says_so(tmp_path: Path, capsys: Any) -> None:
+    config = _config(tmp_path)
+    result, _ = _main(capsys, _plan_args(config), gh=_gh, git=_git())
+    assert result["cli"] is None and result["requests"]["cli"] is None
+
+
+def test_the_merge_gate_never_reads_the_local_file() -> None:
+    for script in ("review_gate.py", "merge_gate.py", "local_review.py"):
+        text = (_SCRIPTS / script).read_text()
+        assert "LOCAL_CONFIG_NAME" not in text and "local.json" not in text, script
+
+
+# --- Running the CLI ------------------------------------------------------------
+
+_SPEC = harness_review.CliSpec(("/opt/bin/codex", "exec", "-"), 60)
+_REPLY = json.dumps([FINDING])
+
+
+def _ran(code: int = 0, out: str = "", err: str = "") -> Any:
+    return harness_review.run_cli(_SPEC, "the request", lambda *_: (code, out, err))
+
+
+def test_a_cli_round_returns_its_findings_and_engine() -> None:
+    seen: list[Any] = []
+
+    def run(*args: Any) -> tuple[int, str, str]:
+        seen.append(args)
+        return 0, f"One more: it leaks.\n{_REPLY}", "thinking..."
+
+    result = harness_review.run_cli(_SPEC, "the request", run)
+    assert result == {
+        "status": "reviewed",
+        "engine": "cli:codex",
+        "findings": [FINDING],
+        "outside_text": "One more: it leaks.",
+    }
+    assert seen == [(("/opt/bin/codex", "exec", "-"), "the request", 60)]
+
+
+@pytest.mark.parametrize(
+    ("ran", "why"),
+    [
+        ((1, _REPLY, "quota exceeded"), "exited 1"),
+        ((0, "", ""), "no findings array"),
+        ((0, "", _REPLY), "no findings array"),
+        ((0, "Looks fine.", ""), "no findings array"),
+    ],
+    ids=["non-zero exit with findings", "nothing", "only on stderr", "prose"],
+)
+def test_a_cli_that_gave_no_review_is_a_failed_round(ran: Any, why: str) -> None:
+    result = _ran(*ran)
+    assert result["status"] == "failed" and why in result["detail"]
+    assert "findings" not in result and result["engine"] == "cli:codex"
+    assert result["stderr_tail"] == ran[2] and result["stdout_tail"] == ran[1]
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (subprocess.TimeoutExpired(["codex"], 60, output=_REPLY), "timed out"),
+        (FileNotFoundError(2, "No such file"), "could not be started"),
+        (PermissionError(13, "Permission denied"), "could not be started"),
+    ],
+)
+def test_a_cli_that_did_not_finish_is_a_failed_round(error: Any, why: str) -> None:
+    """Even with a findings array in what it printed before the timeout."""
+
+    def run(*_: Any) -> Any:
+        raise error
+
+    result = harness_review.run_cli(_SPEC, "the request", run)
+    assert result["status"] == "failed" and why in result["detail"]
+    assert "findings" not in result
+
+
+def _run_args(config: Path) -> list[str]:
+    return ["run-cli", *_plan_args(config)[1:]]
+
+
+def _fake_cli(*args: str, **keys: Any) -> dict[str, Any]:
+    script = Path(__file__).parent / "fixtures" / "fake_review_cli.py"
+    cli = {"command": [sys.executable, str(script), *args], **keys}
+    return {"reviewers": {"h": {"cli": cli}}}
+
+
+def test_run_cli_gives_a_real_process_the_request(tmp_path: Path, capsys: Any) -> None:
+    config = _config(tmp_path)
+    _local(config, _fake_cli("echo"))
+    result, code = _main(capsys, _run_args(config), gh=_gh, git=_git())
+    assert code == 0 and result["status"] == "reviewed"
+    planned, _ = _main(capsys, _plan_args(config), gh=_gh, git=_git())
+    assert result["findings"][0]["body"] == planned["requests"]["cli"]
+
+
+def _assert_ended(reader: int, child: int) -> None:
+    """Check that the fake CLI's child, which holds the fifo open, is gone."""
+    ended, _, _ = select.select([reader], [], [], 10)
+    if not ended:
+        os.kill(child, signal.SIGKILL)
+    os.close(reader)
+    assert ended, "the CLI's child is still running"
+
+
+def test_a_timeout_ends_the_clis_children_too(tmp_path: Path, capsys: Any) -> None:
+    """A launcher's child would keep reviewing, on the developer's subscription."""
+    config, fifo = _config(tmp_path), tmp_path / "fifo"
+    os.mkfifo(fifo)
+    reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    _local(config, _fake_cli("hang", str(fifo), timeout_seconds=2))
+    result, code = _main(capsys, _run_args(config), gh=_gh, git=_git())
+    assert code == 1 and "timed out after 2s" in result["detail"]
+    _assert_ended(reader, int(os.read(reader, 32)))
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_a_stopped_run_cli_ends_the_cli(
+    two_commits: Path, tmp_path: Path, signum: signal.Signals
+) -> None:
+    """A harness stops a command that runs too long, often before our own timeout."""
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    _local(two_commits, _fake_cli("hang", str(fifo)))
+    args = ["run-cli", "--repo", "o/r", "--range", "HEAD~1..HEAD", "--issue", "none"]
+    script = str(_SCRIPTS / "harness_review.py")
+    with subprocess.Popen(
+        [sys.executable, script, *args, "--config", str(two_commits)],
+        stdout=subprocess.DEVNULL,
+    ) as wrapper:
+        reader = os.open(fifo, os.O_RDONLY)  # waits for the CLI to start
+        child = int(os.read(reader, 32))
+        wrapper.send_signal(signum)
+        _assert_ended(reader, child)
+    assert wrapper.returncode == 128 + signum
+
+
+def test_run_cli_without_a_cli_says_so(tmp_path: Path, capsys: Any) -> None:
+    result, code = _main(capsys, _run_args(_config(tmp_path)), gh=_gh, git=_git())
+    assert code == 0 and result["status"] == "no_cli"
+    assert "findings" not in result
+
+
+def test_run_cli_on_a_range_with_nothing_to_review_runs_nothing(
+    two_commits: Path, capsys: Any
+) -> None:
+    def run(*_args: Any) -> Any:
+        raise AssertionError("nothing to review")
+
+    _local(two_commits, {"reviewers": {"h": {"cli": CLI}}})
+    args = ["run-cli", "--repo", "o/r", "--range", "HEAD..HEAD", "--issue", "none"]
+    code = harness_review.main([*args, "--config", str(two_commits)], run=run)
+    result = json.loads(capsys.readouterr().out)
+    assert code == 1 and "no changes" in result["detail"]
+
+
+def test_run_cli_with_a_bad_local_file_runs_nothing(
+    tmp_path: Path, capsys: Any
+) -> None:
+    config = _config(tmp_path)
+    _local(config, {"active": "x"})
+    result, code = _main(capsys, _run_args(config), gh=_gh, git=_git())
+    assert code == 64 and result["status"] == "config_error"
+
+
 # --- The agent-facing docs ------------------------------------------------------
 
 _SKILL_MD = _SCRIPTS.parent / "SKILL.md"
@@ -376,10 +661,11 @@ def _section(path: Path, heading: str) -> str:
 
 def test_the_notes_give_the_engine_order_and_the_loud_warning() -> None:
     section = _section(harness_review.HARNESS_MD, "## The review engine")
-    skill, prompt = section.index("**The skill**"), section.index("**The prompt**")
-    assert skill < prompt
+    order = [section.index(f"**The {name}**") for name in ("CLI", "skill", "prompt")]
+    assert order == sorted(order)
     for phrase in (
         "harness_review.py plan",
+        "harness_review.py run-cli",
         "harness_review.py parse",
         "never record a failed round",
         "`outside_text`",
@@ -415,6 +701,38 @@ def test_the_notes_config_example_is_the_shipped_entry() -> None:
 
 def test_the_skill_runs_rounds_through_the_engines() -> None:
     section = _section(_SKILL_MD, "### Harness review rounds")
-    assert "harness_review.py plan" in section and "harness_review.py parse" in section
+    for command in ("plan", "run-cli", "parse"):
+        assert f"harness_review.py {command}" in section, command
     assert "--engine" in section
     assert "warn the user loudly in chat" in section
+
+
+def test_the_notes_document_the_cli_set_up() -> None:
+    heading = "## Running rounds in another vendor's CLI"
+    section = _section(harness_review.HARNESS_MD, heading)
+    for phrase in (
+        ".github/pr-reviewer.local.json",
+        "harness_review.py plan",
+        '"codex", "exec", "--sandbox", "read-only"',
+        '"claude", "-p", "--restricted"',
+        "cli:<name>",
+        "main checkout",
+        "your subscription",
+    ):
+        assert phrase in section, phrase
+
+
+def test_the_notes_cli_examples_are_valid_local_files(tmp_path: Path) -> None:
+    text = harness_review.HARNESS_MD.read_text()
+    section = text[text.index("\n## Running rounds in another vendor's CLI") :]
+    section = section[: section.index("\n## ", 5)]
+    examples = [part.split("```", 1)[0] for part in section.split("```json\n")[1:]]
+    assert len(examples) >= 3
+    config = _config(tmp_path)
+    entry = json.loads(config.read_text())["reviewers"].pop("h")
+    config.write_text(
+        json.dumps({"active": "harness", "reviewers": {"harness": entry}})
+    )
+    for example in examples:
+        _local(config, example)
+        assert _cli(config) is not None

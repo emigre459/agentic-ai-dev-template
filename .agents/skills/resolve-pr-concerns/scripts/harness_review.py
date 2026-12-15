@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """Build a harness review round's request, and read the reviewer's reply.
 
-A round of a local (``harness``) adapter runs through one engine: the review skill the
+A round of a local (``harness``) adapter runs through one engine: another vendor's CLI
+(a per-developer setting, ``.github/pr-reviewer.local.json``), the review skill the
 config names, or the fallback prompt (``references/reviewers/harness.md``, "The review
 engine"). Every engine's request ends with the same ground rules and output contract,
 so one strict parser reads every reply. It prints one JSON object and exits with its
 status:
 
-- ``planned`` (0, ``plan``): ``skill`` (the configured skill and where to install it,
-  or ``null``) and ``requests``, the exact text to give a fresh-context reviewer for
-  each engine. The script can't see which skills the agent's harness has, so the agent
-  picks: the skill if it is installed, else the prompt.
-- ``reviewed`` (0, ``parse``): ``findings``, validated, with no dispositions yet, and
-  ``outside_text``, anything the reply holds beside them. The agent checks each one,
-  adds its ``disposition`` and records the round with ``local_review.py --record``.
-- ``failed`` (1): the reply holds no usable findings array, the issue couldn't be
-  read, or the range holds no changes to review; ``detail`` says why. A
-  failed round is never a clean one: don't record it.
+- ``planned`` (0, ``plan``): ``cli`` (the developer's CLI, or ``null``), ``skill`` (the
+  configured skill and where to install it, or ``null``) and ``requests``, the exact
+  text to give a fresh-context reviewer for each engine. The script can't see which
+  skills the agent's harness has, so the agent picks: the CLI if set, else the skill if
+  it is installed, else the prompt.
+- ``reviewed`` (0, ``run-cli`` and ``parse``): ``findings``, validated, with no
+  dispositions yet, and ``outside_text``, anything the reply holds beside them;
+  ``run-cli`` adds the ``engine`` to record. The agent checks each one, adds its
+  ``disposition`` and records the round with ``local_review.py --record``.
+- ``no_cli`` (0, ``run-cli``): this developer has set no CLI; use the skill or prompt.
+- ``failed`` (1): the CLI didn't start, finish in time or exit 0, the reply holds no
+  usable findings array, the issue couldn't be read, or the range holds no changes to
+  review; ``detail`` says why. A failed round is never a clean one: don't record it.
 - ``config_error`` (64): the reviewer config is wrong, or its active reviewer isn't a
   local adapter.
 """
@@ -24,16 +28,21 @@ status:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import re
-import subprocess  # nosec B404 -- git with a fixed argv; gh runs in reviewer_state
+import signal
+import subprocess  # nosec B404 -- fixed git argv or the developer's own CLI, no shell
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from reviewer_state import (
     DEFAULT_CONFIG_PATH,
+    ENGINE_NAME,
+    LOCAL_CONFIG_NAME,
     NoActiveReviewer,
     ReviewerAdapter,
     _gh_json,
@@ -42,7 +51,13 @@ from reviewer_state import (
     validate_findings,
 )
 
-EXIT_CODES = {"planned": 0, "reviewed": 0, "failed": 1, "config_error": 64}
+EXIT_CODES = {
+    "planned": 0,
+    "reviewed": 0,
+    "no_cli": 0,
+    "failed": 1,
+    "config_error": 64,
+}
 #: The bundled prompt text: read from the notes, so there is one copy of it.
 HARNESS_MD = (
     Path(__file__).resolve().parents[1] / "references" / "reviewers" / "harness.md"
@@ -66,6 +81,181 @@ def _git(args: Sequence[str]) -> str:
         ["git", *args], capture_output=True, text=True, check=True
     )
     return done.stdout.strip()
+
+
+_DEFAULT_TIMEOUT_SECONDS = 900
+#: How much of a failed CLI's output the result carries.
+_TAIL = 500
+#: Runs an argv with text on its stdin, under a timeout: exit code, stdout, stderr.
+Run = Callable[[Sequence[str], str, float], tuple[int, str, str]]
+
+
+class CliSpec(NamedTuple):
+    """The developer's own reviewer CLI, from ``.github/pr-reviewer.local.json``."""
+
+    #: Its argv; the request goes to its stdin and the reply comes from its stdout.
+    command: tuple[str, ...]
+    timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS
+    #: Whether it can run the configured review skill (else it gets the prompt).
+    skill: bool = False
+
+
+@contextlib.contextmanager
+def _stop_signals_raise() -> Iterator[None]:
+    """Make SIGTERM and SIGHUP raise ``SystemExit``, so that cleanup runs.
+
+    By default they end Python at once. One the caller ignores (``nohup``) stays so.
+    """
+
+    def stop(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    caught = [sig for sig, handler in before.items() if handler != signal.SIG_IGN]
+    try:
+        for sig in caught:
+            signal.signal(sig, stop)
+        yield
+    finally:
+        for sig in caught:
+            signal.signal(sig, before[sig])
+
+
+def _run(argv: Sequence[str], text: str, timeout: float) -> tuple[int, str, str]:
+    """Run the developer's CLI in its own process group, and end it on any exit.
+
+    A timeout, or a signal that stops this script, ends the whole group: a harness's
+    own limit may come first, and a CLI's launcher may start the real program as a
+    child. Whatever is left would keep reviewing, on the developer's subscription.
+    """
+    with _stop_signals_raise(), subprocess.Popen(  # nosec B603 -- own argv
+        list(argv),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=True,
+    ) as process:
+        try:
+            out, err = process.communicate(text, timeout=timeout)
+        except BaseException:
+            # PermissionError: macOS, when only ended processes are left in the group.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+    return process.returncode, out, err
+
+
+def _find_local_config(config_path: Path, git: Git) -> Path | None:
+    """Return the developer's local config: this checkout's, else the main one's.
+
+    The file is gitignored, so a new worktree has no copy of it: without the fallback
+    the developer's CLI would silently stop being used there.
+    """
+    folder = config_path.resolve().parent
+    candidates = [folder / LOCAL_CONFIG_NAME]
+    try:
+        shared = git(
+            ["-C", str(folder), "rev-parse", "--path-format=absolute"]
+            + ["--git-common-dir"]
+        )
+    except subprocess.CalledProcessError:
+        shared = ""  # not a git repo, so there is no other checkout to look in
+    if Path(shared).name == ".git":
+        candidates.append(Path(shared).parent / ".github" / LOCAL_CONFIG_NAME)
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def _is_tracked(path: Path, git: Git) -> bool:
+    """Return whether git tracks ``path``."""
+    try:
+        git(["-C", str(path.parent), "ls-files", "--error-unmatch", path.name])
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def _only(path: Path, value: Any, where: str, allowed: set[str]) -> dict[str, Any]:
+    """Return ``value`` as an object with no key outside ``allowed``."""
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: {where or 'the file'} must be an object.")
+    prefix = f"{where}." if where else ""
+    extra = sorted(f"{prefix}{key}" for key in set(value) - allowed)
+    if extra:
+        raise ValueError(
+            f"{path}: {', '.join(extra)} can't be set per developer; "
+            f"only {', '.join(sorted(prefix + key for key in allowed))} can."
+        )
+    return value
+
+
+def load_local_cli(
+    config_path: Path, adapter: ReviewerAdapter, *, git: Git
+) -> CliSpec | None:
+    """Return the CLI this developer runs review rounds in, or ``None``.
+
+    The local file has the committed config's shape, but only
+    ``reviewers.<active>.cli`` may be set: CI's ``review-gate`` never sees the file, so
+    any other override would leave the two following different rules.
+
+    Parameters
+    ----------
+    config_path : Path
+        The committed config; the local file sits beside it.
+    adapter : ReviewerAdapter
+        The active local adapter.
+    git : Git
+        Runs ``git`` and returns its output.
+
+    Returns
+    -------
+    CliSpec or None
+        The CLI, or ``None`` with no local file or no ``cli`` in it.
+
+    Raises
+    ------
+    ValueError
+        If the file is tracked by git, isn't valid JSON, or sets anything else.
+    """
+    path = _find_local_config(config_path, git)
+    if path is None:
+        return None
+    if _is_tracked(path, git):
+        raise ValueError(
+            f"{path} is committed, but it is per-developer: a teammate may not have "
+            "that CLI. Run `git rm --cached` on it and add it to .gitignore."
+        )
+    try:
+        body = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON: {exc}") from exc
+    top = _only(path, body, "", {"reviewers"})
+    where = f"reviewers.{adapter.key}"
+    entries = _only(path, top.get("reviewers", {}), "reviewers", {adapter.key})
+    entry = _only(path, entries.get(adapter.key, {}), where, {"cli"})
+    if "cli" not in entry:
+        return None
+    where = f"{where}.cli"
+    cli = _only(path, entry["cli"], where, set(CliSpec._fields))
+    command = cli.get("command")
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(arg, str) and arg for arg in command)
+        or not re.fullmatch(ENGINE_NAME, Path(command[0]).name)
+    ):
+        raise ValueError(
+            f"{path}: {where}.command must be a list of non-empty strings, the "
+            'program first, e.g. ["codex", "exec", "-"].'
+        )
+    timeout = cli.get("timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
+        raise ValueError(f"{path}: {where}.timeout_seconds must be an integer >= 1.")
+    skill = cli.get("skill", False)
+    if not isinstance(skill, bool):
+        raise ValueError(f"{path}: {where}.skill must be true or false.")
+    return CliSpec(tuple(command), timeout, skill)
 
 
 def prompt_blocks(text: str) -> dict[str, str]:
@@ -217,6 +407,44 @@ def read_reply(text: str) -> dict[str, Any]:
     }
 
 
+def run_cli(spec: CliSpec, request: str, run: Run) -> dict[str, Any]:
+    """Run one review round in the developer's CLI.
+
+    Parameters
+    ----------
+    spec : CliSpec
+        The CLI.
+    request : str
+        The round's request, given on stdin.
+    run : Run
+        Runs the CLI.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``reviewed`` with ``read_reply``'s result, or ``failed`` with the ``detail``
+        and the end of what the CLI printed. Both name the ``engine``.
+    """
+    program = spec.command[0]
+    failed = {"status": "failed", "engine": f"cli:{Path(program).name}"}
+    try:
+        code, out, err = run(spec.command, request, spec.timeout_seconds)
+    except subprocess.TimeoutExpired:
+        return failed | {
+            "detail": f"`{program}` timed out after {spec.timeout_seconds}s"
+        }
+    except OSError as exc:
+        return failed | {"detail": f"`{program}` could not be started: {exc}"}
+    try:
+        if code != 0:
+            raise ValueError(f"`{program}` exited {code}")
+        reply = read_reply(out)
+    except ValueError as exc:
+        tails = {"stdout_tail": out[-_TAIL:], "stderr_tail": err[-_TAIL:]}
+        return failed | {"detail": str(exc)} | tails
+    return failed | {"status": "reviewed"} | reply
+
+
 def fetch_issue(number: str, repo: str, gh: Callable[[Sequence[str]], Any]) -> str:
     """Return the linked issue's title and body for a request.
 
@@ -292,12 +520,21 @@ def _read_issue(args: argparse.Namespace, gh: Callable[[Sequence[str]], Any]) ->
     raise RoundInputError(f"could not read issue {args.issue}: {why}")
 
 
-def _plan(
-    args: argparse.Namespace, gh: Callable[[Sequence[str]], Any], git: Git
-) -> Any:
-    """Return the ``plan`` result: the configured engines and their requests."""
+def _round(
+    args: argparse.Namespace, gh: Callable[[Sequence[str]], Any], git: Git, run: Run
+) -> dict[str, Any]:
+    """Return the ``plan`` or ``run-cli`` result.
+
+    ``run-cli`` runs the developer's CLI on the same request ``plan`` would print.
+    """
     try:
         adapter = _load_local(args.config)
+        cli = load_local_cli(args.config, adapter, git=git)
+        if args.command == "run-cli" and cli is None:
+            return {
+                "status": "no_cli",
+                "detail": f"no CLI in a {LOCAL_CONFIG_NAME}: use the skill or prompt",
+            }
         range_ = _resolve_range(args.range, git)
         issue = _read_issue(args, gh)
         requests = build_requests(
@@ -308,10 +545,14 @@ def _plan(
     except (FileNotFoundError, ValueError) as exc:
         return {"status": "config_error", "detail": str(exc)}
     skill = adapter.review_skill
+    request = requests["skill" if cli and cli.skill and skill else "prompt"]
+    if args.command == "run-cli" and cli is not None and request is not None:
+        return run_cli(cli, request, run)
     return {
         "status": "planned",
+        "cli": cli._asdict() if cli else None,
         "skill": skill._asdict() if skill else None,
-        "requests": requests,
+        "requests": requests | {"cli": request if cli else None},
     }
 
 
@@ -329,6 +570,7 @@ def main(
     *,
     gh: Callable[[Sequence[str]], Any] = _gh_json,
     git: Git = _git,
+    run: Run = _run,
 ) -> int:
     """Run one subcommand and print its result as JSON.
 
@@ -340,6 +582,8 @@ def main(
         Runs ``gh`` and returns its parsed JSON (injected by the tests).
     git : Git
         Runs ``git`` and returns its output (injected by the tests).
+    run : Run
+        Runs the developer's CLI (injected by the tests).
 
     Returns
     -------
@@ -348,15 +592,19 @@ def main(
     """
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    plan = commands.add_parser("plan", help="print each engine's request")
-    plan.add_argument("--repo", required=True, help="owner/name")
-    plan.add_argument("--range", required=True, help="the round's commits, A..B")
-    plan.add_argument("--issue", required=True, help="the linked issue, or none")
-    plan.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    for name, what in (
+        ("plan", "print each engine's request"),
+        ("run-cli", "run the round in this developer's CLI"),
+    ):
+        command = commands.add_parser(name, help=what)
+        command.add_argument("--repo", required=True, help="owner/name")
+        command.add_argument("--range", required=True, help="the round's commits, A..B")
+        command.add_argument("--issue", required=True, help="the linked issue, or none")
+        command.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
     parse = commands.add_parser("parse", help="read a reviewer's raw reply")
     parse.add_argument("reply", type=Path, help="a file holding the raw reply")
     args = parser.parse_args(argv)
-    result = _plan(args, gh, git) if args.command == "plan" else _parse(args)
+    result = _parse(args) if args.command == "parse" else _round(args, gh, git, run)
     print(json.dumps(result, indent=2))
     return EXIT_CODES[result["status"]]
 

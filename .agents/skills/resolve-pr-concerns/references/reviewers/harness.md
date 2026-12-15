@@ -7,8 +7,8 @@ app, no check of its own, no trigger or final-review comment. The coding agent t
 builds the PR reviews it with its own subagents:
 
 1. a reviewer subagent with **fresh context** reviews the round's diff, using the
-   review skill the config names or, without it, the bundled prompt ("The review
-   engine");
+   review skill the config names or, without it, the bundled prompt; a developer can
+   have another vendor's CLI do it instead ("The review engine");
 2. the agent checks each finding against the code and gives it a disposition;
 3. the agent records the round on the PR with `local_review.py --record`, as a
    `local-review:v1` marker comment;
@@ -41,7 +41,8 @@ against the PR's head and refuses when the local HEAD isn't it.
 1. **Open the PR** (a draft is fine) and push the head.
 2. **Pick the round's range** ("The round's range", below).
 3. **Get the review from a reviewer with fresh context**, through the first engine
-   that can run it ("The review engine"): `harness_review.py plan` prints the exact
+   that can run it ("The review engine"): `harness_review.py run-cli` when this
+   developer has set a CLI; otherwise `harness_review.py plan` prints the exact
    request, you dispatch a subagent with it, and `harness_review.py parse` reads the
    reply. Give the reviewer nothing else: never the building session's conversation,
    plan or notes. With no subagent tool, see "Without a subagent tool: `--inline`".
@@ -90,25 +91,32 @@ on the same head (to correct a disposition, say), and the newest one counts.
 ## The review engine
 
 What reviews a round is the config's choice, in one place: the `harness` entry of
-`.github/pr-reviewer.json` ("Config"). Get the round's requests from the PR's
-worktree:
+`.github/pr-reviewer.json` ("Config"). On top of it, a developer can send their own
+rounds to another vendor's CLI ("Running rounds in another vendor's CLI"). Get the
+round's requests from the PR's worktree:
 
 ```bash
 python3 <skill-dir>/scripts/harness_review.py plan --repo <owner>/<repo> --range <A>..<B> --issue <number, or none>
 ```
 
-It prints `skill` (the configured skill, or `null`) and `requests`, the exact text for
-each engine. Use the first engine that can run:
+It prints `cli` (this developer's CLI, or `null`), `skill` (the configured skill, or
+`null`) and `requests`, the exact text for each engine. Use the first engine that can
+run:
 
-1. **The skill** (`requests.skill`), when `skill` is set and your harness has it
+1. **The CLI**, when `cli` is set: run `harness_review.py run-cli` with the same
+   arguments as `plan`. It gives the CLI its request and reads the reply itself, so
+   there is nothing to dispatch or parse. It can take many minutes (up to the
+   `timeout_seconds` it was given), so run it in the background if your harness limits
+   how long a command may take.
+2. **The skill** (`requests.skill`), when `skill` is set and your harness has it
    installed: you know which skills you have, the script doesn't. Dispatch a
    fresh-context subagent with that text, unchanged. Any review skill works: the
    request tells the reviewer to do the review itself and to answer in the output
    contract, whatever format the skill asks for.
-2. **The prompt** (`requests.prompt`), otherwise: dispatch a fresh-context subagent
+3. **The prompt** (`requests.prompt`), otherwise: dispatch a fresh-context subagent
    with that text.
 
-**When the config names a skill your harness doesn't have, warn the user loudly, in
+**When a round gets to the skill and your harness doesn't have it, warn the user loudly, in
 chat**, the first time it happens in a session, with the skill's name and its
 `install_url`:
 
@@ -118,7 +126,7 @@ chat**, the first time it happens in a session, with the skill's name and its
 
 Then carry on with the prompt. Never install it yourself: that is the user's call.
 
-Save the reviewer's reply, exactly as it came, to a file outside the repo, and read it
+Save a subagent's reply, exactly as it came, to a file outside the repo, and read it
 with the one parser every engine shares:
 
 ```bash
@@ -128,17 +136,100 @@ python3 <skill-dir>/scripts/harness_review.py parse <reply-file>
 - `reviewed` (exit 0): `findings` are valid. Read `outside_text`, whatever the reviewer
   wrote beside the array: if it states a problem that isn't in `findings`, the round is
   `failed` (below). Otherwise go on to step 4 of the round.
-- `failed` (1): the reply isn't a review: it is empty, it holds no findings array or
-  two different ones, an array or a finding is malformed, or it holds an empty array beside other
-  text (which may be findings written as prose). `detail` says which. **A failed round
-  is not a clean round: never record a failed round**, and never rewrite the reply
-  into an array yourself. Tell the user in chat which engine failed and why, then use
-  the next engine in the order. If the prompt fails too, run it once more, then stop
-  and ask the user.
+- `failed` (1): the reply isn't a review (or, from `run-cli`, the CLI didn't start,
+  timed out or exited with an error): it is empty, it holds no findings array or
+  two different ones, an array or a finding is malformed, or it holds an empty array
+  beside other text (which may be findings written as prose). `detail` says which.
+  **A failed round is not a clean round: never record a failed round**, and never
+  rewrite the reply into an array yourself. Tell the user in chat which engine failed
+  and why, then use the next engine in the order. If the prompt fails too, run it once
+  more, then stop and ask the user.
 
-`plan` can also print `failed` (the issue couldn't be read: fix that, don't pass
-`none` instead; or the range is missing an end, doesn't resolve or holds no changes,
-so a review of it would come back clean) and `config_error` (64: `detail` names the key to fix).
+`run-cli` prints the same two statuses, plus the `engine` to record, and `no_cli` (0)
+when this developer has set none. `plan` and `run-cli` can also print `failed` (the
+issue couldn't be read: fix that, don't pass `none` instead; or the range is missing an
+end, doesn't resolve or holds no changes, so a review of it would come back clean) and
+`config_error` (64: `detail` names the key to fix).
+
+## Running rounds in another vendor's CLI
+
+A reviewer from a different model family catches what the builder's own model misses.
+If you have another vendor's coding CLI on your subscription, your agent can run your
+rounds in it. This is each developer's own choice, since a teammate may not have that
+CLI, so it lives in `.github/pr-reviewer.local.json`, **which is never committed**:
+
+1. Make sure the repo's `.gitignore` lists `.github/pr-reviewer.local.json` (the
+   template's does).
+2. Install the CLI and log it in with your subscription.
+3. Create the file in your main checkout. Worktrees have no copy of a gitignored file,
+   so they use the main checkout's, unless they have their own.
+
+It has the shape of `pr-reviewer.json`, but `cli` is the only key it may set: CI's
+`review-gate` never sees the file, so nothing else can differ per developer.
+
+**Codex CLI:**
+
+```json
+{
+  "reviewers": {
+    "harness": {
+      "cli": {"command": ["codex", "exec", "--sandbox", "read-only", "-"]}
+    }
+  }
+}
+```
+
+**Claude Code** (when you build with another vendor's agent):
+
+```json
+{
+  "reviewers": {
+    "harness": {
+      "cli": {
+        "command": ["claude", "-p", "--restricted", "--strict-mcp-config",
+                    "--tools", "Read,Grep,Glob,Bash"]
+      }
+    }
+  }
+}
+```
+
+Keep `--restricted`, and add no `--allowedTools`. Without `--restricted` the reviewer
+gets this repo's own Claude Code settings: permission to commit, and a Stop hook that
+reformats files. Read-only git commands already run without an allow rule, and a rule
+like `Bash(git diff:*)` would also allow `git diff --output=<file>`, which writes.
+
+**Any other CLI** works if it takes a prompt on stdin, prints only its final answer to
+stdout, exits non-zero when it fails, and can run read-only. The request only asks the
+reviewer to change nothing, so set the CLI's own read-only mode.
+
+The keys of `cli`:
+
+- `command` (required): the program and its arguments, as a list. No shell runs it.
+- `timeout_seconds` (default 900): after this the CLI and everything it started are
+  stopped, and the round is `failed`. Stopping `run-cli` itself stops them too, except
+  with `SIGKILL`, which no program can catch: then look for a CLI still running.
+- `skill` (default `false`): a CLI gets the prompt. Set it to `true` only if the CLI
+  can run the configured `review_skill`. For Claude Code that also means loading your
+  own plugins, and with them your own permission rules, so it is only as read-only as
+  those are:
+
+```json
+{
+  "reviewers": {
+    "harness": {
+      "cli": {
+        "command": ["claude", "-p", "--setting-sources", "user", "--strict-mcp-config",
+                    "--tools", "Read,Grep,Glob,Bash,Skill"],
+        "skill": true
+      }
+    }
+  }
+}
+```
+
+Check the set-up with `harness_review.py plan`: it prints your `cli`. A round it
+reviewed says "via `cli:<name>`" on the PR, e.g. `cli:codex`. CI never runs the CLI.
 
 ## The reviewer prompt
 
@@ -265,10 +356,10 @@ round), then run from the PR's worktree, with the head pushed:
 python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --record findings.json --engine <engine> [--final] [--inline]
 ```
 
-- `--engine` says what reviewed the round: `skill:<name>` or `prompt`. Always pass it;
-  without it the comment says "engine not stated". It shows on the PR, and a `prompt`
-  round in a repo that configures a skill adds "not the configured skill `<name>`", so
-  a fallback is never hidden.
+- `--engine` says what reviewed the round: `cli:<name>` (as `run-cli` printed it),
+  `skill:<name>` or `prompt`. Always pass it; without it the comment says "engine not
+  stated". It shows on the PR, and a `prompt` round in a repo that configures a skill
+  adds "not the configured skill `<name>`", so a fallback is never hidden.
 - `--record` takes a file path (not stdin). Each finding has exactly the fields
   `severity`, `path`, `line`, `title`, `body` and `disposition`: `severity` is one of
   `blocking`, `should-fix`, `question`, `nit`, `follow-up`; `path`, `title` and
@@ -442,7 +533,7 @@ and 4e).
 }
 ```
 
-A local adapter takes only these keys; any reviewer-app key (`check_name`,
+A local adapter takes only these keys (`cli` belongs in the per-developer file); any reviewer-app key (`check_name`,
 `trigger_comment`, `bot_logins`, `local_review`, ...) on it is a config error naming
 the key.
 
