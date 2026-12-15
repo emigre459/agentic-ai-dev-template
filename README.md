@@ -291,8 +291,11 @@ names no file is rejected.
 }
 ```
 
-(An adapter needs every field the shipped `bugbot` and `coderabbit` entries have; the
-fragment shows only the new ones.)
+(A reviewer-app adapter, `"kind": "pr"` or no `kind`, needs every field the shipped
+`bugbot` and `coderabbit` entries have; the fragment shows only the new ones. A
+`"kind": "local"` adapter, like the shipped `harness` one, takes only `kind`,
+`display_name` and `notes`; see
+`.agents/skills/resolve-pr-concerns/references/reviewers/harness.md`.)
 
 `review_rounds` caps how many review rounds a PR gets around its one final full
 review. A misspelled key or a negative value fails loudly.
@@ -302,8 +305,8 @@ review. A misspelled key or a negative value fails loudly.
 | `max_incremental_before_final` | 1 | PR incremental reviews (the trigger comment) before the final full review |
 | `max_incremental_after_final` | 3 | PR incremental reviews after it |
 | `max_fix_iterations` | 5 | The fix loop's passes |
-| `max_local_before_final` | 3 | Local review rounds before the final full review (a reviewer with `local_review`) |
-| `max_local_after_final` | 3 | Local review rounds after it |
+| `max_local_before_final` | 3 | Local review rounds before the final full review (a reviewer with `local_review`). For the harness adapter: incremental rounds before its first final round; a final round is never refused for budget |
+| `max_local_after_final` | 3 | Local review rounds after it. For the harness adapter: incremental rounds after its first final round; a final round is never refused for budget |
 | `local_rounds_per_change_request` | 2 | Local rounds each human change request submitted after the final full review adds to the after-final cap |
 
 An adapter's optional `completion_signals` list says which GitHub records show a
