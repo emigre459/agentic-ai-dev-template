@@ -2014,7 +2014,11 @@ def local_review_state(
         return {"configured": False}
     ordered = sorted(comments, key=_created)
     first_final = _first_final_at(ordered, adapter)
-    records = local_review_records(ordered)
+    # Another reviewer's rounds (a harness round before a switch of "active") use
+    # the same marker; they are neither this reviewer's review nor its budget.
+    records = [
+        r for r in local_review_records(ordered) if r.get("reviewer") == adapter.key
+    ]
     before = sum(1 for r in records if first_final is None or r["at"] < first_final)
     after = len(records) - before
     phase = "after_final" if first_final is not None else "before_final"

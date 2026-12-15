@@ -64,7 +64,13 @@ def _comment(body: str, at: str, login: str = "a-developer") -> dict[str, Any]:
 
 def _record(head: str, at: str, round_: int = 1) -> dict[str, Any]:
     marker = reviewer_state.local_review_marker(
-        {"reviewer": "x", "head": head, "base": BASE, "round": round_, "findings": 0}
+        {
+            "reviewer": CODERABBIT.key,
+            "head": head,
+            "base": BASE,
+            "round": round_,
+            "findings": 0,
+        }
     )
     return _comment(marker + "\nLocal review: 0 findings.", at)
 
