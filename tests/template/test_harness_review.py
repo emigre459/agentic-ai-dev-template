@@ -268,9 +268,13 @@ def _plan_range(capsys: Any, config: Path, range_: str) -> tuple[dict[str, Any],
     return json.loads(capsys.readouterr().out), code
 
 
-def test_plan_takes_a_range_with_changes(two_commits: Path, capsys: Any) -> None:
+def test_plan_pins_the_range_it_checked(two_commits: Path, capsys: Any) -> None:
+    """A reviewer in another checkout, or after a new commit, has another HEAD."""
+    ends = ["git", "rev-parse", "HEAD~1", "HEAD"]
+    shas = subprocess.run(ends, check=True, capture_output=True, text=True).stdout
     result, code = _plan_range(capsys, two_commits, "HEAD~1..HEAD")
-    assert code == 0 and "HEAD~1..HEAD" in result["requests"]["prompt"]
+    assert code == 0
+    assert f"git diff {'..'.join(shas.split())}" in result["requests"]["prompt"]
 
 
 @pytest.mark.parametrize(

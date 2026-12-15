@@ -246,15 +246,18 @@ def _stderr(exc: subprocess.CalledProcessError) -> str:
     return str(exc.stderr or "").strip()[-500:]
 
 
-def _check_range(range_: str, git: Git) -> None:
-    """Refuse a range with nothing to review: its review would come back clean."""
+def _resolve_range(range_: str, git: Git) -> str:
+    """Return the range with both ends as SHAs: the reviewer's HEAD may be another one.
+
+    A range with nothing to review is refused: its review would come back clean.
+    """
     start, _, end = range_.partition("..")
     if not start or not end:
         raise RoundInputError(f"--range must be A..B with both ends, not {range_!r}")
     try:
-        for rev in (start, end):
-            git(["rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"])
-        changed = git(["diff", "--name-only", range_, "--"])
+        verify = ["rev-parse", "--verify", "--end-of-options"]
+        pinned = "..".join(git([*verify, f"{rev}^{{commit}}"]) for rev in (start, end))
+        changed = git(["diff", "--name-only", pinned, "--"])
     except subprocess.CalledProcessError as exc:
         raise RoundInputError(
             f"could not read the range {range_}: {_stderr(exc)}"
@@ -263,6 +266,7 @@ def _check_range(range_: str, git: Git) -> None:
         raise RoundInputError(f"could not read the range {range_}: {exc}") from exc
     if not changed:
         raise RoundInputError(f"the range {range_} holds no changes to review")
+    return pinned
 
 
 def _read_issue(args: argparse.Namespace, gh: Callable[[Sequence[str]], Any]) -> str:
@@ -282,10 +286,10 @@ def _plan(
     """Return the ``plan`` result: the configured engines and their requests."""
     try:
         adapter = _load_local(args.config)
-        _check_range(args.range, git)
+        range_ = _resolve_range(args.range, git)
         issue = _read_issue(args, gh)
         requests = build_requests(
-            adapter, range_=args.range, issue=issue, config_path=args.config
+            adapter, range_=range_, issue=issue, config_path=args.config
         )
     except RoundInputError as exc:
         return {"status": "failed", "detail": str(exc)}
