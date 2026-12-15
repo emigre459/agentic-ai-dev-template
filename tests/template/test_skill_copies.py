@@ -64,6 +64,10 @@ def test_each_lock_copy_is_pre_approved_by_its_skill(copy: str) -> None:
     with a skills bump, so a skill that starts running a new copy would prompt
     there. Each skill therefore carries the anchored command in ``allowed-tools``
     (never a ``*single_flight.py`` wildcard, which would allow a planted script).
+    Only Claude Code honours a skill's ``allowed-tools``, and only for the turn
+    that invokes it: the ``.agents/hooks`` command gate and other harnesses read
+    the repo's settings, so the release notes tell downstream repos to add the
+    allow entries too.
     """
     skill = copy.split("/")[2]
     allowed = str(_frontmatter(skill).get("allowed-tools", ""))
