@@ -3727,6 +3727,95 @@ def _graphql_pages(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
+def collect_local_state(
+    repo: str,
+    pr: int,
+    adapter: ReviewerAdapter,
+    caps: RoundCaps = DEFAULT_ROUND_CAPS,
+    *,
+    gh: Callable[[Sequence[str]], Any] = _gh_json,
+    writer_check: WriterCheck = ACCEPT_ALL,
+) -> dict[str, Any]:
+    """Return the reviewer state for a local adapter without any GraphQL.
+
+    The verdict comes from the newest counted final round on the PR's head
+    (``agent_review_state``'s ``head_final``): ``pass`` when it left nothing open,
+    ``findings`` when it left some, ``none`` without one. A local adapter has no
+    threads, triggers or rate limit, so those keys hold their empty values.
+
+    Parameters
+    ----------
+    repo : str
+        Repository as ``owner/name``.
+    pr : int
+        Pull request number.
+    adapter : ReviewerAdapter
+        The local adapter.
+    caps : RoundCaps
+        Round caps for the local rounds.
+    gh : Callable[[Sequence[str]], Any]
+        Runs ``gh`` and returns its parsed JSON.
+    writer_check : WriterCheck
+        Whether a marker's author may count; defaults to everyone.
+
+    Returns
+    -------
+    dict[str, Any]
+        The reviewer state, in the shape ``collect_state`` returns.
+    """
+    pull = gh(
+        [
+            "pr",
+            "view",
+            str(pr),
+            "--repo",
+            repo,
+            "--json",
+            "headRefOid,baseRefName,mergeStateStatus",
+        ]
+    )
+    comments = gh(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate"]) or []
+    reviews = gh(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"]) or []
+    head_sha = pull["headRefOid"]
+    local = agent_review_state(
+        comments, adapter, caps, head_sha, reviews=reviews, writer_check=writer_check
+    )
+    head_final = local["head_final"]
+    if head_final is None:
+        verdict = "none"
+    else:
+        verdict = "findings" if (head_final["open"] or 0) > 0 else "pass"
+    return {
+        "head_sha": head_sha,
+        "merge_state_status": pull["mergeStateStatus"],
+        "base_ref": pull.get("baseRefName"),
+        "reviewer": adapter.key,
+        "reviewer_name": adapter.display_name,
+        "check_name": "",
+        "notes": adapter.notes_file,
+        "trigger_comment": "",
+        "verdict": verdict,
+        "open_findings": [],
+        "unthreaded_findings": [],
+        "unindexed_threads": 0,
+        "unresolved_thread_total": 0,
+        "needs_trigger": False,
+        "review_running": False,
+        "final_review_comment": None,
+        "final_review_outcome": "not_requested" if head_final is None else "finished",
+        "needs_final_review": head_final is None,
+        "rate_limit": {
+            "refused": False,
+            "request": None,
+            "replied_at": None,
+            "retry_after": None,
+            "wait_source": None,
+        },
+        "local_review": local,
+        "round_budget": None,
+    }
+
+
 def collect_state(
     repo: str,
     pr: int,
@@ -3752,6 +3841,9 @@ def collect_state(
     dict[str, Any]
         The reviewer state agents and ``review_gate.py`` act on.
     """
+    if adapter.kind == "local":
+        # Passed at call time so the module's ``_gh_json`` is what runs.
+        return collect_local_state(repo, pr, adapter, caps, gh=_gh_json)
     owner, name = repo.split("/", 1)
     graph = _gh_json(
         [

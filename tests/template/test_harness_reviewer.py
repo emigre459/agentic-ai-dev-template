@@ -492,3 +492,90 @@ def test_an_unverified_author_is_excluded_and_listed(tmp_path: Path) -> None:
     )
     assert state["head_final"] is None and state["final_rounds"] == 0
     assert state["unverified_authors"] == ["flaky"]
+
+
+# --- State for a local adapter --------------------------------------------------
+
+OLD = "2" * 40
+
+
+def _final_comment(
+    open_: int, head: str = HEAD, round_: int = 1, reviewer: str = "h"
+) -> dict[str, Any]:
+    comment = _prior(final=True, head=head, round_=round_)
+    record = marker_of(comment["body"])
+    record.update(reviewer=reviewer, open=open_, findings=open_)
+    comment["body"] = reviewer_state.local_review_marker(record)
+    return comment
+
+
+def _state(tmp_path: Path, comments: list[dict[str, Any]]) -> dict[str, Any]:
+    def gh(args: Any) -> Any:
+        if any("graphql" in str(a) for a in args):
+            raise AssertionError(f"GraphQL read for a local adapter: {args}")
+        if args[:2] == ["pr", "view"]:
+            return {
+                "headRefOid": HEAD,
+                "baseRefName": "main",
+                "mergeStateStatus": "CLEAN",
+            }
+        if args[1].endswith("/issues/7/comments"):
+            return comments
+        if args[1].endswith("/pulls/7/reviews"):
+            return []
+        raise AssertionError(args)
+
+    state: dict[str, Any] = reviewer_state.collect_local_state(
+        "o/r", 7, _adapter(tmp_path), RoundCaps(), gh=gh
+    )
+    return state
+
+
+def test_a_clean_final_on_the_head_passes(tmp_path: Path) -> None:
+    s = _state(tmp_path, [_final_comment(0)])
+    assert s["verdict"] == "pass" and s["final_review_outcome"] == "finished"
+    assert s["needs_final_review"] is False
+    assert s["head_sha"] == HEAD and s["base_ref"] == "main"
+    assert s["merge_state_status"] == "CLEAN"
+    assert s["reviewer"] == "h" and s["reviewer_name"] == "Harness reviewer"
+    assert s["local_review"]["head_final"]["open"] == 0
+    assert s["rate_limit"]["refused"] is False and s["round_budget"] is None
+
+
+def test_an_open_finding_on_the_head_reads_findings(tmp_path: Path) -> None:
+    s = _state(tmp_path, [_final_comment(1)])
+    assert s["verdict"] == "findings" and s["final_review_outcome"] == "finished"
+    assert s["local_review"]["head_final"]["open"] == 1
+
+
+def test_no_final_on_the_head_reads_none(tmp_path: Path) -> None:
+    s = _state(tmp_path, [_final_comment(0, head=OLD)])
+    assert s["verdict"] == "none" and s["final_review_outcome"] == "not_requested"
+    assert s["needs_final_review"] is True
+    assert s["local_review"]["head_final"] is None
+
+
+def test_another_reviewers_marker_does_not_count(tmp_path: Path) -> None:
+    s = _state(tmp_path, [_final_comment(0, reviewer="coderabbit")])
+    assert s["local_review"]["head_final"] is None and s["verdict"] == "none"
+
+
+def test_the_newest_final_on_a_head_counts(tmp_path: Path) -> None:
+    comments = [_final_comment(1, round_=1), _final_comment(0, round_=2)]
+    s = _state(tmp_path, comments)
+    assert s["verdict"] == "pass" and s["local_review"]["head_final"]["round"] == 2
+
+
+def test_collect_state_never_reads_graphql_for_a_local_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def gh(args: Any) -> Any:
+        if any("graphql" in str(a) for a in args):
+            raise AssertionError("GraphQL")
+        if args[:2] == ["pr", "view"]:
+            return {"headRefOid": HEAD, "baseRefName": "main", "mergeStateStatus": "X"}
+        return []
+
+    monkeypatch.setattr(reviewer_state, "_gh_json", gh)
+    s = reviewer_state.collect_state("o/r", 7, _adapter(tmp_path), RoundCaps())
+    assert s["verdict"] == "none" and s["unthreaded_findings"] == []
