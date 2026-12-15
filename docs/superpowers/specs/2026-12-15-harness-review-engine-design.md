@@ -229,8 +229,10 @@ falls to the next engine in the try order (saying so in chat), or stops and asks
 
 - `--engine` values: `cli:<argv0>` (e.g. `cli:codex`), `skill:<name>`, `prompt`,
   `inline` is not an engine (it stays `--inline` / `fresh_context`). Required with
-  `--record` for a local adapter? **No**: optional, default `prompt`, so older callers
-  keep working; documented as always passed.
+  `--record` for a local adapter? **No**: optional, so older callers
+  keep working; documented as always passed. Without it the marker's `engine` is `null`
+  and the comment says "engine not stated". (Changed during the build from a default of
+  `prompt`: that made a forgotten flag claim the prompt ran and the skill didn't.)
 - The marker gains `"engine": "<engine>"`; the visible comment line gains "via
   `<engine>`" and, for `prompt` while `review_skill` is set, "(configured skill
   `<skill>` did not run)": true whether it was missing or failed, so `--record` needs
@@ -290,7 +292,7 @@ means, and that API-key / gateway set-ups are out of scope.
   configured file) with placeholders filled.
 - Drift guard: the bundled prompt + output contract equals the text in `harness.md`.
 - `--record --engine`: marker carries `engine`; visible line shows it and the fallback
-  note; default `prompt`; `reviewer_state` exposes `head_final.engine`.
+  note; without it, `null` and "engine not stated"; `reviewer_state` exposes `head_final.engine`.
 - Live: one round on this PR with `claude -p` as the CLI and `"skill": false` (same
   vendor, separate process: proves the plumbing codex users get), one with the default
   skill engine, and, if cheap, one with `"skill": true`.

@@ -364,7 +364,7 @@ def test_a_final_round_is_recorded_with_its_counts(tmp_path: Path) -> None:
         "findings": 2,
         "open": 1,
         "fresh_context": True,
-        "engine": "prompt",
+        "engine": None,
     }
     assert "Harness reviewer" in fake.posted[0] and "final round" in fake.posted[0]
     assert "2 finding(s), 1 unanswered" in fake.posted[0]
@@ -691,10 +691,12 @@ def test_the_record_names_its_engine(tmp_path: Path) -> None:
     assert "did not run" not in body
 
 
-def test_the_engine_defaults_to_the_prompt(tmp_path: Path) -> None:
-    body = _rec_engine(tmp_path, None)
-    assert marker_of(body)["engine"] == "prompt"
-    assert "via `prompt`" in body and "did not run" not in body
+def test_a_round_recorded_without_an_engine_claims_none(tmp_path: Path) -> None:
+    """A forgotten flag must not say the prompt ran, or that the skill didn't."""
+    body = _rec_engine(tmp_path, _SKILL)
+    assert marker_of(body)["engine"] is None
+    assert "engine not stated" in body
+    assert "via" not in body and "did not run" not in body
 
 
 def test_a_prompt_round_says_the_configured_skill_did_not_run(tmp_path: Path) -> None:

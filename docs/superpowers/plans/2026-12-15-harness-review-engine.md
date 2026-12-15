@@ -16,7 +16,7 @@
 - Tests load scripts by path (see `tests/template/test_harness_reviewer.py::_load`) and inject fakes; no network, no real CLI.
 - `review_gate.py`, `merge_gate.py` and `reviewer_state.py`'s gate verdict never read `.github/pr-reviewer.local.json`.
 - Shipped `review_skill`: `{"name": "superpowers:requesting-code-review", "install_url": "https://github.com/obra/superpowers"}`; shipped `fallback_prompt`: `null`.
-- Engine strings: `prompt`, `skill:<name>`, `cli:<argv0>` (no whitespace after the colon part). `--engine` defaults to `prompt`.
+- Engine strings: `prompt`, `skill:<name>`, `cli:<argv0>` (no whitespace after the colon part). Without `--engine` the record says "engine not stated".
 - Fallback note text on the record (engine `prompt` while `review_skill` is set): `(configured skill \`<name>\` did not run)`.
 - `cli.timeout_seconds` default `900`; `cli.skill` default `false`; prompt goes to the CLI on stdin.
 - A failed, timed-out, empty, unparseable or ambiguous output is status `failed` (exit 1), never findings `[]`.
@@ -111,11 +111,11 @@ Two layers, built bottom-up with `gh stack` (6 tasks across distinct parts: the 
 
 **Interfaces:**
 - Consumes: Task 1's `ReviewerAdapter.review_skill`.
-- Produces: `record(..., *, final: bool, inline: bool, engine: str = "prompt")`; marker key `"engine"`; `ENGINE_PATTERN = re.compile(r"^(prompt|skill:\S+|cli:\S+)$")`.
+- Produces: `record(..., *, final: bool, inline: bool, engine: str | None = None)`; marker key `"engine"`; `ENGINE_PATTERN = re.compile(r"^(prompt|skill:\S+|cli:\S+)$")`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_the_record_names_its_engine`: `record(..., engine="cli:codex")` → posted marker JSON has `"engine": "cli:codex"`, body contains ``via `cli:codex` ``.
-  - `test_the_engine_defaults_to_prompt`: no engine → marker `"engine": "prompt"`.
+  - `test_a_round_recorded_without_an_engine_claims_none`: no engine → marker `"engine": null`, body says "engine not stated" and never "did not run".
   - `test_a_prompt_round_under_a_configured_skill_says_the_skill_did_not_run`: adapter with `review_skill=ReviewSkill("s:review", None)`, engine `prompt` → body contains ``(configured skill `s:review` did not run)``; engine `skill:s:review` → no such text; adapter without skill + `prompt` → no such text.
   - `test_a_malformed_engine_is_a_usage_error`: `main([... "--record", f, "--engine", "codex"])` → exit 64; `--engine` without `--record` → 64.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** `uv run pytest tests/template -q -k "local_review or harness"` → PASS.

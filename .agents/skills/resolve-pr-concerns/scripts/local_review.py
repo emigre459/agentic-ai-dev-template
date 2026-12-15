@@ -43,8 +43,8 @@ A usage error or a bad reviewer config exits 64.
 
 ``--record PATH [--final] [--inline] [--engine ENGINE]`` records a round an agent ran
 itself (a local adapter only): PATH is the findings JSON
-(``reviewer_state.validate_findings``), ENGINE what reviewed it: ``prompt`` (the
-default), ``skill:<name>`` or ``cli:<name>``.
+(``reviewer_state.validate_findings``), ENGINE what reviewed it: ``prompt``,
+``skill:<name>`` or ``cli:<name>``. Without it the record says the engine isn't stated.
 """
 
 from __future__ import annotations
@@ -489,8 +489,9 @@ def _agent_record_body(
     sha7, base7 = record["head"][:7], record["base"][:7]
     kind = "final" if record["final"] else "incremental"
     how = "" if record["fresh_context"] else ", run inline (not a fresh context)"
-    via = f"via {_code_span(record['engine'])}"
-    if record["engine"] == "prompt" and adapter.review_skill is not None:
+    engine = record["engine"]
+    via = f"via {_code_span(engine)}" if engine else "engine not stated"
+    if engine == "prompt" and adapter.review_skill is not None:
         skill = _code_span(adapter.review_skill.name)
         via += f" (configured skill {skill} did not run)"
     lines = [
@@ -530,7 +531,7 @@ def record(
     *,
     final: bool,
     inline: bool,
-    engine: str = "prompt",
+    engine: str | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Record a review round the agent ran itself, within its budget.
 
@@ -561,8 +562,9 @@ def record(
         Record a final (whole-PR) round rather than an incremental one.
     inline : bool
         The review ran in the agent's own context, not a fresh one.
-    engine : str
-        What reviewed: ``prompt``, ``skill:<name>`` or ``cli:<name>``.
+    engine : str or None
+        What reviewed: ``prompt``, ``skill:<name>`` or ``cli:<name>``; ``None`` when
+        the caller didn't say.
 
     Returns
     -------
@@ -883,16 +885,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--engine",
         default=None,
-        help="with --record: prompt (default), skill:<name> or cli:<name>",
+        help="with --record, what reviewed: prompt, skill:<name> or cli:<name>",
     )
     args = parser.parse_args(argv)
     if args.record is None and (args.final or args.inline or args.engine is not None):
         print("--final, --inline and --engine need --record", file=sys.stderr)
         return 64
-    engine = "prompt" if args.engine is None else args.engine
-    if not _ENGINE_RE.fullmatch(engine):
+    if args.engine is not None and not _ENGINE_RE.fullmatch(args.engine):
         print(
-            f"--engine must be prompt, skill:<name> or cli:<name>, not {engine!r}",
+            f"--engine must be prompt, skill:<name> or cli:<name>, not {args.engine!r}",
             file=sys.stderr,
         )
         return 64
@@ -927,7 +928,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             text,
             final=args.final,
             inline=args.inline,
-            engine=engine,
+            engine=args.engine,
         )
     else:
         result, code = review(args.repo, args.pr, adapter, caps, real_deps(args.repo))
