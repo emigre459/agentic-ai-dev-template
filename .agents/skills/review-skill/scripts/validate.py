@@ -837,11 +837,17 @@ _PARENT_POINTER_RE = re.compile(
     r"|skills/[^/\s`]+/))"
     r"(?P<dots>(?:\.\./)+)(?P<name>[A-Za-z0-9_][\w.-]*)(?:/|(?=[)`'\"]))"
 )
-# A `skills/<name>` folder in prose, with or without a trailing slash: after a
-# `/`, or at a word start (line start, whitespace, a backtick, `(` or `[`). The
-# name ends at `/`, whitespace, a backtick, a quote, `)` or `]`.
+# Another skill's folder by path, in one of two shapes: under an agent's dot-folder
+# (`.agents/skills/<name>`, `.claude/skills/<name>`), with or without a trailing
+# slash; or any other `skills/<name>` that goes on to a skill's own contents
+# (`skills/<name>/SKILL.md`, `/scripts/`, `/references/`, `/assets/`). Without
+# either, `src/skills/registry.py` or `/v1/skills/versions` is product code or an API
+# route. The name ends at `/`, whitespace, a backtick, a quote, `)` or `]`.
 _SKILLS_FOLDER_RE = re.compile(
-    r"(?:^|(?<=[\s`(\[])|/)skills/([^/\s`)\]'\"]+)", re.MULTILINE
+    r"\.\w[\w-]*/skills/(?P<agent>[^/\s`)\]'\"]+)"
+    r"|(?:^|(?<=[\s`(\[])|/)skills/(?P<bare>[^/\s`)\]'\"]+)"
+    r"(?=/(?:SKILL\.md|scripts/|references/|assets/))",
+    re.MULTILINE,
 )
 # `<other-skill skill dir>` / `<other-skill skill-dir>`: a named skill's folder.
 # A determiner ("this", "the", "your", "its", "own") names this skill, not another.
@@ -866,8 +872,9 @@ def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[
     after a skill-root prefix (``${CLAUDE_SKILL_DIR}/``, ``$SKILL_DIR/``,
     ``<skill-dir>/``, ``.agents/skills/<own name>/``) the prefix is dropped and
     it is read against ``skill_dir``. A ``skills/<name>`` folder naming another
-    skill, with or without a trailing slash, after a ``/`` or at a word start
-    (``.agents/skills/other``, ``.claude/skills/other/``, ``skills/other/``).
+    skill: under an agent's dot-folder, with or without a trailing slash
+    (``.agents/skills/other``, ``.claude/skills/other/``), or anywhere else when
+    the path goes on to a skill's own contents (``skills/other/SKILL.md``).
     And a ``<<name> skill dir>`` or
     ``<<name> skill-dir>`` placeholder naming another skill. Folder names
     holding a placeholder or glob (``.agents/skills/<name>/``) are generic, not
@@ -918,7 +925,7 @@ def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[
         if not _lexically_inside(skill_dir, target):
             offenders.append(f"{root or ''}{dots}{name}/ (leaves the skill folder)")
     for match in _SKILLS_FOLDER_RE.finditer(text):
-        name = match.group(1).rstrip(".,;:")
+        name = (match.group("agent") or match.group("bare")).rstrip(".,;:")
         if not name or name in own_names:
             continue
         if any(c in name for c in _PLACEHOLDER_CHARS):

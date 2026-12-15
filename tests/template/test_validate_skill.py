@@ -315,6 +315,10 @@ def test_a_skills_folder_without_a_trailing_slash_fails(tmp_path: Path) -> None:
         "Read (skills/clean-up-kanban/SKILL.md) first.",
         "Read [skills/clean-up-kanban/SKILL.md] first.",
         "Intro line.\nskills/clean-up-kanban/SKILL.md holds it.",
+        "Run `skills/clean-up-kanban/scripts/x.py`.",
+        "Read `kit/skills/clean-up-kanban/references/x.md`.",
+        "Read `~/.claude/skills/clean-up-kanban`.",
+        "Read `.cursor/skills/clean-up-kanban/`.",
     ],
 )
 def test_a_bare_skills_folder_at_a_word_start_fails(tmp_path: Path, text: str) -> None:
@@ -435,6 +439,8 @@ def test_a_reference_file_may_point_at_a_folder_its_skill_has(tmp_path: Path) ->
         "Run `gh api repos/o/r/issues/{old}/sub_issue` and `gh api .../issues/{old}/sub_issue`.",
         "List them with `gh api repos/<owner>/<repo>/issues`.",
         "Skills live in `.agents/skills/<name>/`.",
+        "Register it in `src/skills/registry.py`.",
+        "Call `GET /v1/skills/versions`, or skills/versions.",
         "Normalised URLs: https://example.com/a/../b/ resolves to /b/.",
         "Make a sibling worktree with `git worktree add ../wt main`.",
         "Make a sibling worktree with git worktree add ../wt",

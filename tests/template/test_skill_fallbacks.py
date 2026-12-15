@@ -188,13 +188,12 @@ def test_fallback_sections_recommend_installing(skill: str) -> None:
 
 
 @pytest.mark.parametrize("skill", ["build-from-issue", "upgrade-deps"])
-def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) -> None:
-    """Without resolve-pr-concerns, a PR with an active reviewer is never merge-ready.
+def test_pr_fallback_reports_and_never_claims_merge_ready(skill: str) -> None:
+    """Without resolve-pr-concerns, a caller reports what it checked and stops.
 
-    The final full review is that skill's job, so the fallback reports what was done
-    and names the comment that asks for the review. A local adapter (the harness
-    reviewer) has no such comment: its final round is recorded by that skill, so the
-    fallback says none is recorded.
+    Deciding merge-readiness (reviewer config, final reviews, required statuses) is
+    that skill's job. The row must not restate it: each restated branch was one more
+    case to get wrong, so the reviewer config's keys are kept out of it.
 
     Parameters
     ----------
@@ -203,25 +202,22 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
     """
     row = _row(_fallback_section(skill), "resolve-pr-concerns")
     for phrase in (
-        '"active": null',
-        "final_review_comment",
-        "final review not run",
-        "unresolved review thread",
-        "awaiting resolution",
-        "`gh pr view --json mergeable,mergeStateStatus` first",
+        "`gh pr view --json mergeable,mergeStateStatus`",
         "`CONFLICTING` or `DIRTY`",
         "`UNKNOWN`",
+        "`gh pr checks --watch`",
         "no checks reported",
-        "when a reviewer is active, `review-gate`",
-        'with `"active": null`, a posted `review-gate` is the code-owner half',
-        "`BLOCKED` means a required review or status is missing",
-        '`"kind": "local"`',
-        "no final round is recorded on the head",
+        "never resolve",
+        "never call the PR merge-ready",
+        "merge-readiness wasn't confirmed",
+        "a required `review-gate` never posts",
     ):
         assert phrase in row, f"{skill}'s `resolve-pr-concerns` row lacks {phrase!r}"
     # CONFLICTING is a `mergeable` value; `mergeStateStatus` says DIRTY, so a read of
     # that field alone must not be what the conflict check looks at.
     assert "--json mergeStateStatus`" not in row
+    for owned in ("pr-reviewer.json", '"active"', "final_review_comment", '"kind"'):
+        assert owned not in row, f"{owned} is `resolve-pr-concerns`' to interpret"
 
 
 def test_build_from_issue_fallback_uses_the_repos_branch_pattern() -> None:
