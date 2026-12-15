@@ -49,9 +49,10 @@ Add `make security` when the diff changes Python under `scripts/` or a skill's
 `CONFLICTING` or `DIRTY` catch it up first, and on `UNKNOWN` read it again. Then wait
 for every required status on the PR with `gh pr checks --watch` (or
 `resolve-pr-concerns`' `wait_for_pr_checks.py` when that skill is installed). "No
-checks reported" right after a push means they haven't registered yet, not green: read
-the merge state again, then run it again once they appear. A "ready" claim cites those
-actual results.
+checks reported" is not green: right after a push they haven't registered yet, so read
+the merge state again and re-run. When none have registered after about 10 minutes on a
+PR that doesn't conflict, stop waiting and report that no CI ran. A "ready" claim cites
+those actual results.
 
 When unsure which list a file belongs to, run the full check.
 

@@ -845,7 +845,7 @@ _PARENT_POINTER_RE = re.compile(
 # route. The name ends at `/`, whitespace, a backtick, a quote, `)` or `]`.
 _SKILLS_FOLDER_RE = re.compile(
     r"\.\w[\w-]*/skills/(?P<agent>[^/\s`)\]'\"]+)"
-    r"|(?:^|(?<=[\s`(\[])|/)skills/(?P<bare>[^/\s`)\]'\"]+)"
+    r"|(?:^|(?<=[\s`(\['\"])|/)skills/(?P<bare>[^/\s`)\]'\"]+)"
     r"(?=/(?:SKILL\.md|scripts/|references/|assets/))",
     re.MULTILINE,
 )

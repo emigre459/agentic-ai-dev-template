@@ -98,8 +98,18 @@ def _skill_texts(skill: str) -> list[str]:
 
 
 def _superpowers_calls(skill: str) -> list[str]:
-    """Return every ``superpowers:<name>`` the skill mentions, sorted and unique."""
-    names = {m for text in _skill_texts(skill) for m in _SUPERPOWERS_RE.findall(text)}
+    """Return every ``superpowers:<name>`` the skill mentions, sorted and unique.
+
+    The fallback section is left out: a row there answers a call, it doesn't make one.
+    """
+    section = _fallback_section(skill)
+    names = {
+        name
+        for text in _skill_texts(skill)
+        for name in _SUPERPOWERS_RE.findall(
+            text.replace(section, "") if section else text
+        )
+    }
     return sorted(f"superpowers:{name}" for name in names)
 
 
@@ -162,6 +172,34 @@ def test_every_called_skill_has_a_fallback_row(skill: str, callee: str) -> None:
 
 
 @pytest.mark.parametrize("skill", sorted(CALLS))
+def test_no_fallback_row_for_a_skill_that_is_never_called(skill: str) -> None:
+    """A ``superpowers:`` row needs a call it answers, or it misdescribes the skill.
+
+    Parameters
+    ----------
+    skill : str
+        The calling skill.
+    """
+    rows = set(_SUPERPOWERS_RE.findall(_fallback_section(skill)))
+    called = {name.removeprefix("superpowers:") for name in _superpowers_calls(skill)}
+    assert rows <= called, f"{skill} has rows for uncalled skills: {rows - called}"
+
+
+def test_plan_issues_fallback_covers_every_card_change_with_approval() -> None:
+    """build-from-issue sends stale, duplicate and too-big cards there, not just new ones."""
+    row = _row(_fallback_section("build-from-issue"), "plan-issues")
+    for phrase in (
+        "user's approval for each",
+        "duplicate hunt (§5)",
+        "amend, split, merge or close",
+        "§3",
+        "gh issue create",
+        "§1–§3",
+    ):
+        assert phrase in row, f"the `plan-issues` row lacks {phrase!r}"
+
+
+@pytest.mark.parametrize("skill", sorted(CALLS))
 def test_fallback_sections_recommend_installing(skill: str) -> None:
     """A section tells the user how to install what's missing.
 
@@ -206,7 +244,10 @@ def test_pr_fallback_reports_and_never_claims_merge_ready(skill: str) -> None:
         "`CONFLICTING` or `DIRTY`",
         "`UNKNOWN`",
         "`gh pr checks --watch`",
-        "no checks reported",
+        "No checks reported",
+        "about 30 minutes",
+        "after about 10 minutes",
+        "no CI ran",
         "never resolve",
         "never call the PR merge-ready",
         "merge-readiness wasn't confirmed",

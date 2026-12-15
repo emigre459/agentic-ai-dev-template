@@ -80,6 +80,8 @@ def test_rule_names_its_wait_and_lock_helpers() -> None:
     assert "`CONFLICTING` or `DIRTY`" in flat
     assert "`UNKNOWN`" in flat
     assert "not green" in flat
+    # A repo with no CI never registers a check, so the wait needs an end.
+    assert "after about 10 minutes" in flat and "no CI ran" in flat
 
 
 def test_agents_md_routes_the_rule() -> None:

@@ -316,6 +316,8 @@ def test_a_skills_folder_without_a_trailing_slash_fails(tmp_path: Path) -> None:
         "Read [skills/clean-up-kanban/SKILL.md] first.",
         "Intro line.\nskills/clean-up-kanban/SKILL.md holds it.",
         "Run `skills/clean-up-kanban/scripts/x.py`.",
+        'First `cat "skills/clean-up-kanban/SKILL.md"`.',
+        "Read 'skills/clean-up-kanban/references/x.md' first.",
         "Read `kit/skills/clean-up-kanban/references/x.md`.",
         "Read `~/.claude/skills/clean-up-kanban`.",
         "Read `.cursor/skills/clean-up-kanban/`.",
