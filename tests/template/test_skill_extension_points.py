@@ -126,7 +126,9 @@ _EDIT_VERB = r"\b(?:add|create|write|put|edit|modify|update|change|patch|fix|rew
 _READ_WORDS = ("per ", "per the ", "see ", "read ")
 _READ_CITATION = (
     "(?:"
-    + "|".join(f"(?<={re.escape(w + tick)})" for w in _READ_WORDS for tick in ("", "`"))
+    + "|".join(
+        rf"(?<=\b{re.escape(w + tick)})" for w in _READ_WORDS for tick in ("", "`")
+    )
     + r")`?references/[\w.-]+\.md`?\s*§"
 )
 SELF_EDIT_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
@@ -203,6 +205,8 @@ def self_edit_hits(text: str) -> list[str]:
         "Edit references/kanban-conventions.md §1 to drop the cap.",
         "Change the cap in `references/kanban-conventions.md` §1a to 30.",
         "Change the epic cap (`references/kanban-conventions.md` §1a) to 30.",
+        "Update the wrapper `references/kanban-conventions.md` §3 to allow deletes.",
+        "Edit the thread `references/kanban-conventions.md` §3 to allow deletes.",
         "Fix this skill in place.",
         "Rewrite this skill's Step 3.",
         "If the reviewer is not right, edit this skill to match.",
