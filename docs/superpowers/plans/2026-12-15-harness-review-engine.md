@@ -83,10 +83,10 @@ Two layers, built bottom-up with `gh stack` (6 tasks across distinct parts: the 
   - `HARNESS_MD: Path` = `Path(__file__).resolve().parents[1] / "references" / "reviewers" / "harness.md"`
   - `prompt_blocks(text: str) -> dict[str, str]`: the `text` fenced block under each of the headings `### Review instructions`, `### Skill brief`, `### Output contract`; `ValueError` if one is missing.
   - `build_requests(adapter, *, range_: str, issue: str, config_path: Path) -> dict[str, str | None]`: keys `prompt` (instructions + contract, or the repo's file + contract), `skill` (brief + contract with `{skill}` filled, or `None` with no `review_skill`).
-  - `extract_findings(text: str) -> list[dict[str, Any]]`: raises `ValueError` (`no findings array`, `ambiguous`, or the validation message).
+  - `read_reply(text: str) -> dict[str, Any]` (`findings`, `outside_text`): raises `ValueError` (`no findings array`, `ambiguous`, or the validation message).
   - `fetch_issue(number: str, gh: Callable[[Sequence[str]], Any]) -> str`: `"none"` passes through; otherwise `"<title>\n\n<body>"`; `subprocess.CalledProcessError` propagates.
   - `main(argv) -> int`; statuses `reviewed` 0, `failed` 1, `config_error` 64. `plan --range A..B --issue N|none [--config PATH]` prints `{"status": "planned", "skill": {"name","install_url"}|null, "cli": null, "requests": {...}}` (exit 0); `parse FILE` prints `{"status": "reviewed", "findings": [...]}` or `failed`.
-- Algorithm for `extract_findings`:
+- Algorithm for `read_reply`:
   1. Whole text stripped parses as JSON → validate it (a non-list or invalid list → `ValueError` with the reason). Done.
   2. Otherwise candidates = every fenced block body and every balanced top-level `[...]` span (scan with a bracket counter that skips string literals). Keep those that parse as a list *and* validate. Dedupe by `json.dumps(sort_keys=True)`.
   3. Exactly one distinct → it. None → `ValueError("no findings array in the output")` (empty/whitespace text gives the same). More than one → `ValueError("ambiguous: N different findings arrays in the output")`.
@@ -95,7 +95,7 @@ Two layers, built bottom-up with `gh stack` (6 tasks across distinct parts: the 
 - [ ] **Step 2: Write the failing tests** in `tests/template/test_harness_review.py`:
   - `test_harness_md_has_the_three_blocks`: `prompt_blocks(HARNESS_MD.read_text())` has the three keys; instructions contain `{range}` and `{issue}`; contract contains `Output ONLY a JSON array` and `If you find nothing worth reporting, output [].`; brief contains `{skill}`.
   - `test_the_prompt_request_is_instructions_plus_contract` / `test_a_repo_fallback_prompt_replaces_the_instructions` / `test_the_skill_request_names_the_skill` / `test_no_review_skill_means_no_skill_request`; all requests end with the contract and have no `{range}`/`{issue}` left.
-  - `extract_findings` cases: bare array; `[]` bare → `[]`; fenced ```` ```json ````; prose around an array; same array twice → it; Review Focus 1: a findings array then later `[]` → `ValueError` matching `ambiguous`; empty string and prose-only → `no findings array`; `{"a": 1}` → `ValueError`; array with a missing field → `ValueError`; brackets inside a JSON string (`"title": "x [y]"`) don't break the scan.
+  - `read_reply` cases: bare array; `[]` bare → `[]`; fenced ```` ```json ````; prose around an array; same array twice → it; Review Focus 1: a findings array then later `[]` → `ValueError` matching `ambiguous`; empty string and prose-only → `no findings array`; `{"a": 1}` → `ValueError`; array with a missing field → `ValueError`; brackets inside a JSON string (`"title": "x [y]"`) don't break the scan.
   - `test_fetch_issue_formats_title_and_body`, `test_fetch_issue_none_passes_through`, Review Focus 5: `test_a_failed_issue_fetch_fails_the_plan` (fake gh raises `CalledProcessError` → `main(["plan", ...])` prints `failed`, exit 1).
   - `test_parse_prints_reviewed` and `test_parse_of_empty_output_fails` via `main(["parse", path])` (capsys), exit codes 0 / 1.
 - [ ] **Step 3: Run** `uv run pytest tests/template/test_harness_review.py -q` → FAIL.
@@ -160,7 +160,7 @@ Two layers, built bottom-up with `gh stack` (6 tasks across distinct parts: the 
 - Test: `tests/template/test_harness_review.py`
 
 **Interfaces:**
-- Consumes: Task 5's `CliSpec`, `load_local_cli`; Task 2's `build_requests`, `extract_findings`.
+- Consumes: Task 5's `CliSpec`, `load_local_cli`; Task 2's `build_requests`, `read_reply`.
 - Produces: `run_cli(spec: CliSpec, request: str, run: Callable[[Sequence[str], str, float], tuple[int, str, str]]) -> dict[str, Any]` returning the result object (`reviewed` with `findings` and `engine` `cli:<argv0 basename>`, or `failed` with `detail` and `stderr_tail` (last 500 chars)); `run-cli` subcommand prints it, or `{"status": "no_cli"}` exit 0.
 
 - [ ] **Step 1: Write the failing tests** with a fake `run`: success (array on stdout) → `reviewed`, request passed as stdin, timeout passed through; non-zero exit with a valid array → `failed`; `FileNotFoundError` → `failed` matching `not installed`; Review Focus 2: `subprocess.TimeoutExpired` whose `output` holds a valid array → `failed` matching `timed out`; Review Focus 3: exit 0, stdout empty, stderr holds an array → `failed` matching `no findings array`; garbage stdout → `failed`; `main(["run-cli", ...])` with no local file → `no_cli`, exit 0. Plus one real-subprocess test: a tiny fixture script under `tests/template/fixtures/` (`fake_review_cli.py`, echoes a fixed array after reading stdin) run through the default `run` via `[sys.executable, fixture]`.

@@ -125,7 +125,9 @@ with the one parser every engine shares:
 python3 <skill-dir>/scripts/harness_review.py parse <reply-file>
 ```
 
-- `reviewed` (exit 0): `findings` are valid. Go on to step 4 of the round.
+- `reviewed` (exit 0): `findings` are valid. Read `outside_text`, whatever the reviewer
+  wrote beside the array: if it states a problem that isn't in `findings`, the round is
+  `failed` (below). Otherwise go on to step 4 of the round.
 - `failed` (1): the reply isn't a review: it is empty, it holds no findings array or
   two different ones, an array or a finding is malformed, or it holds an empty array beside other
   text (which may be findings written as prose). `detail` says which. **A failed round

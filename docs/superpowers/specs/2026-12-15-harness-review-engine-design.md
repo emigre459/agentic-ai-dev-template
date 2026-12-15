@@ -206,18 +206,18 @@ Stdlib-only, prints one JSON object, exits with its status. Subcommands:
 
 Issue text comes from `gh issue view <n> --json title,body` (`none` passes through).
 
-**The conversion** (`extract_findings`): try, in order, the whole text as JSON; the
-last fenced ```` ```json ```` (or bare ```` ``` ````) block that parses; the last
-balanced top-level `[...]` span that parses. Take the first that yields a list, then
-validate each item has exactly `severity, path, line, title, body` with the same
-per-field rules `validate_findings` applies (minus `disposition`). A valid `[]` is a
-clean round **only** when it was actually present in the output.
+**The conversion** (`read_reply`): find every array of objects in the reply. There must
+be exactly one distinct array; two different ones, or a malformed one, fail the reply.
+Each item must have exactly `severity, path, line, title, body`, with the same
+per-field rules `validate_findings` applies (minus `disposition`). Text around a
+non-empty array is returned as `outside_text` for the agent to check. `[]` is a clean
+round **only** when it is the whole reply, bare or fenced.
 
 **Statuses:**
 
 | status | exit | meaning |
 |---|---|---|
-| `reviewed` | 0 | `findings` (no dispositions) are ready for the agent |
+| `reviewed` | 0 | `findings` (no dispositions) and `outside_text` are ready for the agent |
 | `no_cli` | 0 | `run-cli` with no CLI configured: use the skill or prompt |
 | `failed` | 1 | CLI not installed, non-zero exit, timeout, empty output, no valid array, or a malformed finding; `detail` says which, `stderr_tail` included |
 | `config_error` | 64 | bad committed or local config, or a tracked local file |
@@ -286,8 +286,9 @@ means, and that API-key / gateway set-ups are out of scope.
   `cli` rejected in the committed file, old `harness` entries still load.
 - Local overlay: allow-listed merge; `active` / `review_rounds` / unknown keys
   rejected by path; tracked file refused; absent file is a no-op.
-- `extract_findings`: bare array, fenced, prose-wrapped, last-of-several, `[]`
-  present vs. empty output, malformed finding, non-list JSON.
+- `read_reply`: bare array, fenced, prose-wrapped (the prose returned), different
+  arrays, `[]` alone vs. beside text vs. empty output, malformed array or finding,
+  non-list JSON.
 - `run-cli` with a fake CLI script (a test fixture): success, non-zero exit, timeout,
   empty stdout, garbage, not installed; prompt on stdin; `skill: true` sends the
   skill brief.

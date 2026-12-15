@@ -11,9 +11,9 @@ status:
   or ``null``) and ``requests``, the exact text to give a fresh-context reviewer for
   each engine. The script can't see which skills the agent's harness has, so the agent
   picks: the skill if it is installed, else the prompt.
-- ``reviewed`` (0, ``parse``): ``findings``, validated, with no dispositions yet. The
-  agent checks each one, adds its ``disposition`` and records the round with
-  ``local_review.py --record``.
+- ``reviewed`` (0, ``parse``): ``findings``, validated, with no dispositions yet, and
+  ``outside_text``, anything the reply holds beside them. The agent checks each one,
+  adds its ``disposition`` and records the round with ``local_review.py --record``.
 - ``failed`` (1): the reply holds no usable findings array, the issue couldn't be
   read, or the range holds no changes to review; ``detail`` says why. A
   failed round is never a clean one: don't record it.
@@ -49,8 +49,8 @@ HARNESS_MD = (
 )
 _INSTRUCTIONS, _BRIEF = "Review instructions", "Skill brief"
 _RULES, _CONTRACT = "Ground rules", "Output contract"
-#: A reply that is only a fenced block: its content is the reply.
-_FENCED_RE = re.compile(r"```\w*\n(.*?)\n?```", re.DOTALL)
+#: A code fence around the array: not text the reviewer wrote beside it.
+_FENCE_RE = re.compile(r"^```\w*$", re.MULTILINE)
 #: The start of an array of objects, whether or not the rest of it is valid JSON.
 _OBJECTS_RE = re.compile(r"\[\s*\{")
 
@@ -148,31 +148,10 @@ def build_requests(
     }
 
 
-def extract_findings(text: str) -> list[dict[str, Any]]:
-    """Read the one findings array in a reviewer's reply.
-
-    Text around a non-empty array is tolerated. An empty array is a clean round only
-    when it is the whole reply: next to anything else, the reviewer may have written
-    its findings as prose and then added ``[]``.
-
-    Parameters
-    ----------
-    text : str
-        The reviewer's raw reply.
-
-    Returns
-    -------
-    list[dict[str, Any]]
-        The validated findings, without dispositions.
-
-    Raises
-    ------
-    ValueError
-        If there is no findings array, more than one different array, a malformed
-        array or finding, or an empty array beside other text.
-    """
+def _object_arrays(text: str) -> list[tuple[list[dict[str, Any]], int, int]]:
+    """Return each array of objects in ``text``, with where it starts and ends."""
     malformed = "a findings array in the reply is malformed"
-    arrays: list[list[dict[str, Any]]] = []
+    arrays = []
     decoder = json.JSONDecoder()
     at = text.find("[")
     while at != -1:
@@ -186,23 +165,56 @@ def extract_findings(text: str) -> list[dict[str, Any]]:
             objects = [isinstance(item, dict) for item in value]
             if any(objects) and not all(objects):
                 raise ValueError(f"{malformed}: not every item is an object")
-            if all(objects) and value not in arrays:
-                arrays.append(value)
+            if all(objects):
+                arrays.append((value, at, end))
         at = text.find("[", end)
+    return arrays
+
+
+def read_reply(text: str) -> dict[str, Any]:
+    """Read the one findings array in a reviewer's reply.
+
+    Text around a non-empty array is tolerated and returned, since it may state a
+    finding the array leaves out. An empty array is a clean round only when it is the
+    whole reply: next to anything else, the reviewer may have written its findings as
+    prose and then added ``[]``.
+
+    Parameters
+    ----------
+    text : str
+        The reviewer's raw reply.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``findings``, validated, without dispositions; and ``outside_text``, what the
+        reply holds beside the array (``""`` for nothing but a code fence).
+
+    Raises
+    ------
+    ValueError
+        If there is no findings array, more than one different array, a malformed
+        array or finding, or an empty array beside other text.
+    """
+    arrays = _object_arrays(text)
     if not arrays:
         raise ValueError("no findings array in the reviewer's reply")
-    if len(arrays) > 1:
+    findings = arrays[0][0]
+    if any(value != findings for value, _, _ in arrays):
+        raise ValueError("ambiguous: different findings arrays in the reply")
+    outside = text
+    for _, start, end in reversed(arrays):
+        outside = outside[:start] + outside[end:]
+    outside = _FENCE_RE.sub("", outside).strip()
+    if not findings and outside:
         raise ValueError(
-            f"ambiguous: {len(arrays)} different findings arrays in the reply"
+            "an empty findings array must be the whole reply: the text around it "
+            "may hold findings"
         )
-    if not arrays[0]:
-        fenced = _FENCED_RE.fullmatch(text.strip())
-        if "".join((fenced.group(1) if fenced else text).split()) != "[]":
-            raise ValueError(
-                "an empty findings array must be the whole reply: the text around it "
-                "may hold findings"
-            )
-    return validate_findings(arrays[0], dispositions=False)
+    return {
+        "findings": validate_findings(findings, dispositions=False),
+        "outside_text": outside,
+    }
 
 
 def fetch_issue(number: str, repo: str, gh: Callable[[Sequence[str]], Any]) -> str:
@@ -306,10 +318,10 @@ def _plan(
 def _parse(args: argparse.Namespace) -> Any:
     """Return the ``parse`` result: the reply's findings, or why it has none."""
     try:
-        findings = extract_findings(args.reply.read_text())
+        reply = read_reply(args.reply.read_text())
     except (OSError, ValueError) as exc:
         return {"status": "failed", "detail": str(exc)}
-    return {"status": "reviewed", "findings": findings}
+    return {"status": "reviewed"} | reply
 
 
 def main(

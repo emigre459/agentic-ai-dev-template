@@ -138,19 +138,38 @@ def test_placeholders_inside_the_issue_text_are_left_alone(tmp_path: Path) -> No
     ids=["bare", "fenced", "prose around it", "the same array twice"],
 )
 def test_findings_are_read_from(text: str) -> None:
-    assert harness_review.extract_findings(text) == [FINDING]
+    assert harness_review.read_reply(text)["findings"] == [FINDING]
+
+
+@pytest.mark.parametrize(
+    ("text", "outside"),
+    [
+        (json.dumps([FINDING]), ""),
+        (f"```json\n{json.dumps([FINDING], indent=2)}\n```", ""),
+        (f"{json.dumps([FINDING])}\n{json.dumps([FINDING])}", ""),
+        (f"Critical: drops rows.\n{json.dumps([FINDING])}", "Critical: drops rows."),
+        (f"{json.dumps(OTHER)}\n{json.dumps([FINDING])}", json.dumps(OTHER)),
+    ],
+    ids=["bare", "fenced", "the same array twice", "prose", "a finding on its own"],
+)
+def test_text_outside_the_array_is_returned(text: str, outside: str) -> None:
+    """It may state a finding the array leaves out, so it is never just dropped."""
+    reply = harness_review.read_reply(text)
+    assert reply == {"findings": [FINDING], "outside_text": outside}
 
 
 def test_brackets_inside_a_string_do_not_end_the_array() -> None:
     finding = dict(FINDING, title="x[0] then ] and [", body='says "[]"')
-    assert harness_review.extract_findings(f"ok {json.dumps([finding])}") == [finding]
+    assert harness_review.read_reply(f"ok {json.dumps([finding])}")["findings"] == [
+        finding
+    ]
 
 
 @pytest.mark.parametrize(
     "text", ["[]", " \n[]\n", "[ ]", "[\n]", "```json\n[]\n```", "```\n[\n]\n```"]
 )
 def test_an_empty_array_alone_is_a_clean_round(text: str) -> None:
-    assert harness_review.extract_findings(text) == []
+    assert harness_review.read_reply(text)["findings"] == []
 
 
 @pytest.mark.parametrize(
@@ -176,7 +195,7 @@ def test_an_empty_array_alone_is_a_clean_round(text: str) -> None:
 )
 def test_anything_else_is_not_a_round(text: str, why: str) -> None:
     with pytest.raises(ValueError, match=why):
-        harness_review.extract_findings(text)
+        harness_review.read_reply(text)
 
 
 # --- The commands ---------------------------------------------------------------
@@ -320,7 +339,11 @@ def test_parse_prints_the_findings(tmp_path: Path, capsys: Any) -> None:
     raw.write_text(f"Done.\n{json.dumps([FINDING])}")
     result, code = _main(capsys, ["parse", str(raw)])
     assert code == 0
-    assert result == {"status": "reviewed", "findings": [FINDING]}
+    assert result == {
+        "status": "reviewed",
+        "findings": [FINDING],
+        "outside_text": "Done.",
+    }
 
 
 def test_parse_of_an_empty_reply_is_a_failed_round(tmp_path: Path, capsys: Any) -> None:
@@ -359,6 +382,7 @@ def test_the_notes_give_the_engine_order_and_the_loud_warning() -> None:
         "harness_review.py plan",
         "harness_review.py parse",
         "never record a failed round",
+        "`outside_text`",
         "isn't installed in this harness",
         "`install_url`",
         "Never install it yourself",
