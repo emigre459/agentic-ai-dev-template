@@ -2039,6 +2039,236 @@ def local_review_state(
     }
 
 
+#: The labels a harness reviewer's finding may carry (the ones #103 uses).
+SEVERITIES = ("blocking", "should-fix", "question", "nit", "follow-up")
+_WONT_FIX_RE = re.compile(r"^won't fix:\s*\S")
+_FOLLOW_UP_RE = re.compile(r"^follow-up:\s*#\d+\b")
+#: Answers whether a marker's author may count: ``writer``, ``not_writer``, or
+#: ``unverified`` (the lookup failed, so the marker fails closed).
+WriterCheck = Callable[[str], str]
+
+
+def ACCEPT_ALL(login: str) -> str:  # noqa: N802 -- a constant-like default
+    """Return ``"writer"`` for everyone: the no-filter ``WriterCheck``."""
+    return "writer"
+
+
+def disposition_kind(text: str) -> str:
+    """Classify a finding's disposition.
+
+    Parameters
+    ----------
+    text : str
+        ``fix``, ``won't fix: <reason>`` or ``follow-up: #<issue>``.
+
+    Returns
+    -------
+    str
+        ``"fix"``, ``"wont_fix"`` or ``"follow_up"``.
+
+    Raises
+    ------
+    ValueError
+        For anything else, including a ``won't fix:`` with no reason or a
+        ``follow-up:`` that names no issue number.
+    """
+    if text == "fix":
+        return "fix"
+    if _WONT_FIX_RE.match(text):
+        return "wont_fix"
+    if _FOLLOW_UP_RE.match(text):
+        return "follow_up"
+    raise ValueError(
+        f"disposition {text!r} must be `fix`, `won't fix: <reason>` or "
+        "`follow-up: #<issue>`"
+    )
+
+
+def validate_findings(raw: Any) -> list[dict[str, Any]]:
+    """Validate a recorded round's findings (the fixed finding format).
+
+    Parameters
+    ----------
+    raw : Any
+        The parsed findings JSON: a list of objects.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        The findings, each with exactly ``LOCAL_FINDING_FIELDS`` plus
+        ``disposition``.
+
+    Raises
+    ------
+    ValueError
+        Naming the item index and field that is wrong.
+    """
+    if not isinstance(raw, list):
+        raise ValueError("findings must be a JSON array")
+    fields = (*LOCAL_FINDING_FIELDS, "disposition")
+    findings = []
+    for index, item in enumerate(raw):
+        where = f"finding {index}"
+        if not isinstance(item, dict):
+            raise ValueError(f"{where} must be an object")
+        if set(item) != set(fields):
+            raise ValueError(
+                f"{where} must have exactly the fields {list(fields)}, got "
+                f"{sorted(item)}"
+            )
+        for field in ("path", "title", "body", "disposition"):
+            if not isinstance(item[field], str) or not item[field].strip():
+                raise ValueError(f"{where}.{field} must be a non-empty string")
+        if item["severity"] not in SEVERITIES:
+            raise ValueError(f"{where}.severity must be one of {list(SEVERITIES)}")
+        line = item["line"]
+        if line is not None and (
+            not isinstance(line, int) or isinstance(line, bool) or line < 1
+        ):
+            raise ValueError(f"{where}.line must be an integer >= 1 or null")
+        try:
+            disposition_kind(item["disposition"])
+        except ValueError as exc:
+            raise ValueError(f"{where}.disposition: {exc}") from exc
+        findings.append({field: item[field] for field in fields})
+    return findings
+
+
+def agent_round_records(
+    comments: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    writer_check: WriterCheck,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Return the rounds an agent recorded that count, and who couldn't be verified.
+
+    A record counts when its marker parses, names this adapter, and its comment's
+    author is a writer per ``writer_check`` (looked up once per login).
+
+    Parameters
+    ----------
+    comments : Iterable[Mapping[str, Any]]
+        PR issue comments.
+    adapter : ReviewerAdapter
+        The local adapter.
+    writer_check : WriterCheck
+        Whether a login may record rounds.
+
+    Returns
+    -------
+    tuple[list[dict[str, Any]], list[str]]
+        Counted records oldest first (each with ``at`` and ``author``), and the
+        sorted logins whose lookup came back ``"unverified"``.
+    """
+    verdicts: dict[str, str] = {}
+    counted, unverified = [], set()
+    for comment in sorted(comments, key=_created):
+        match = _LOCAL_RECORD_RE.search(comment.get("body") or "")
+        if not match:
+            continue
+        try:
+            record = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            continue
+        if not (
+            isinstance(record, dict)
+            and isinstance(record.get("head"), str)
+            and record.get("reviewer") == adapter.key
+        ):
+            continue
+        login = str((comment.get("user") or {}).get("login") or "")
+        if login not in verdicts:
+            verdicts[login] = writer_check(login)
+        if verdicts[login] == "writer":
+            counted.append(dict(record, at=_created(comment), author=login))
+        elif verdicts[login] == "unverified":
+            unverified.add(login)
+    return counted, sorted(unverified)
+
+
+def agent_review_state(
+    comments: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    caps: RoundCaps,
+    head_sha: str,
+    *,
+    reviews: Iterable[Mapping[str, Any]],
+    writer_check: WriterCheck = ACCEPT_ALL,
+) -> dict[str, Any]:
+    """Budget a local adapter's agent-run rounds from their counted records.
+
+    The phase is ``after_final`` once a counted final round exists. Only
+    incremental rounds are counted against the caps, before and after that first
+    final round; a final round is never refused (the gate is head-bound, so a cap
+    could strand a PR whose head moved). Each human ``CHANGES_REQUESTED`` review
+    after the first final round adds ``local_per_change_request`` incremental
+    rounds to the after-final cap.
+
+    Parameters
+    ----------
+    comments : Iterable[Mapping[str, Any]]
+        PR issue comments.
+    adapter : ReviewerAdapter
+        The local adapter.
+    caps : RoundCaps
+        Round caps.
+    head_sha : str
+        The PR's current head.
+    reviews : Iterable[Mapping[str, Any]]
+        PR reviews as returned by the GitHub REST API.
+    writer_check : WriterCheck
+        Whether a marker's author may count; defaults to everyone.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``configured``, ``kind``, ``phase``, ``before_final`` ``{used, cap}``,
+        ``after_final`` ``{used, cap, from_change_requests}``, ``allowed`` (an
+        incremental round may run), ``reviewed_head`` (an incremental round is on
+        the head), ``head_final`` (``{round, findings, open, fresh_context}`` of
+        the newest counted final round on the head, else ``None``),
+        ``final_rounds`` (how many counted final rounds exist) and
+        ``unverified_authors``.
+    """
+    records, unverified = agent_round_records(comments, adapter, writer_check)
+    finals = [r for r in records if r.get("final") is True]
+    first_final = finals[0]["at"] if finals else None
+    incremental = [r for r in records if r.get("final") is not True]
+    before = sum(1 for r in incremental if first_final is None or r["at"] < first_final)
+    phase = "after_final" if first_final is not None else "before_final"
+    requests = change_requests_after(reviews, first_final, adapter)
+    budget = {
+        "before_final": {"used": before, "cap": caps.local_before_final},
+        "after_final": {
+            "used": len(incremental) - before,
+            "cap": caps.local_after_final + requests * caps.local_per_change_request,
+            "from_change_requests": requests,
+        },
+    }
+    current = budget[phase]
+    head_finals = [r for r in finals if r["head"] == head_sha]
+    newest = head_finals[-1] if head_finals else None
+    return {
+        "configured": True,
+        "kind": "local",
+        "phase": phase,
+        **budget,
+        "allowed": current["used"] < current["cap"],
+        "reviewed_head": any(r["head"] == head_sha for r in incremental),
+        "head_final": (
+            {
+                "round": newest.get("round"),
+                "findings": newest.get("findings"),
+                "open": newest.get("open"),
+                "fresh_context": newest.get("fresh_context"),
+            }
+            if newest
+            else None
+        ),
+        "final_rounds": len(finals),
+        "unverified_authors": unverified,
+    }
+
+
 class IncrementalReview(NamedTuple):
     """The reviewer's answer to the newest trigger comment."""
 

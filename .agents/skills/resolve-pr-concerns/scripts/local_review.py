@@ -27,6 +27,10 @@ status:
 - ``budget_spent`` (65): this phase's local rounds are used up; never run past the
   cap silently.
 - ``head_mismatch`` (65): the local HEAD isn't the PR head; push, or check it out.
+- ``record_required`` (64): a local (harness) adapter runs no command; the agent runs
+  the review itself and records the round with ``--record``.
+- ``invalid_findings`` (64, ``--record`` only): the findings file is not valid JSON
+  or a finding is malformed; nothing is posted.
 - ``failed`` (1): the review command, git or GitHub failed; ``detail`` and
   ``remedy`` say why. If the round ran but recording it failed, the result carries
   the ``findings`` and the ``record_body`` to post by hand: don't re-run.
@@ -36,6 +40,9 @@ command ran, ``remaining_after``: the reviews left per the preflight before and
 after it (``null`` when unreadable). The PR record carries both too.
 
 A usage error or a bad reviewer config exits 64.
+
+``--record PATH [--final] [--inline]`` records a round an agent ran itself (a local
+adapter only): PATH is the findings JSON (``reviewer_state.validate_findings``).
 """
 
 from __future__ import annotations
@@ -53,15 +60,20 @@ import review_preflight
 from reviewer_state import (
     BASE_PLACEHOLDER,
     LOCAL_FINDING_FIELDS,
+    ACCEPT_ALL,
     LocalReviewSpec,
     NoActiveReviewer,
     ReviewerAdapter,
     RoundCaps,
+    WriterCheck,
     _gh_json,
+    agent_review_state,
+    disposition_kind,
     load_reviewer,
     load_round_caps,
     local_review_marker,
     local_review_state,
+    validate_findings,
 )
 
 EXIT_CODES = {
@@ -72,6 +84,8 @@ EXIT_CODES = {
     "budget_spent": 65,
     "head_mismatch": 65,
     "failed": 1,
+    "record_required": 64,
+    "invalid_findings": 64,
 }
 #: Findings listed in the PR record; the rest are counted, and the JSON has them all.
 _MAX_LISTED = 30
@@ -89,6 +103,7 @@ class Deps(NamedTuple):
     post: Callable[[str, int, str], str]
     preflight: Callable[[ReviewerAdapter], dict[str, Any]]
     sleep: Callable[[float], None]
+    writer_check: WriterCheck = ACCEPT_ALL
 
 
 def _git(args: Sequence[str]) -> str:
@@ -324,6 +339,234 @@ def _record_body(
     return "\n".join(lines)
 
 
+def _result(
+    adapter: ReviewerAdapter, status: str, detail: str, **extra: Any
+) -> tuple[dict[str, Any], int]:
+    """Shape one result: the reviewer, its status and detail, and its exit code."""
+    return {
+        "reviewer": adapter.key,
+        "status": status,
+        "detail": detail,
+        **extra,
+    }, EXIT_CODES[status]
+
+
+def _confirmed_head(deps: Deps, repo: str, pr: int) -> tuple[str, str, str]:
+    """Return the PR head, its base ref and the local HEAD, after the API catches up.
+
+    Right after a push the PR API can still name the old head: when the local HEAD
+    is on the remote branch but not yet the PR's head, wait for the API briefly.
+    A mismatch is returned, not raised: the caller compares the first two.
+
+    Parameters
+    ----------
+    deps : Deps
+        Injected GitHub, git and sleep calls.
+    repo : str
+        Repository as ``owner/name``.
+    pr : int
+        Pull request number.
+
+    Returns
+    -------
+    tuple[str, str, str]
+        ``(head, base_ref, local)``.
+    """
+    pull = deps.gh(["api", f"repos/{repo}/pulls/{pr}"])
+    head, base_ref = pull["head"]["sha"], pull["base"]["ref"]
+    local = deps.git(["rev-parse", "HEAD"])
+    if local != head and _pushed(deps, pull["head"]["ref"], local):
+        for _ in range(_API_CATCH_UP_TRIES):
+            deps.sleep(_API_CATCH_UP_SECONDS)
+            head = deps.gh(["api", f"repos/{repo}/pulls/{pr}"])["head"]["sha"]
+            if head == local:
+                break
+    return head, base_ref, local
+
+
+def _mismatch(
+    adapter: ReviewerAdapter, pr: int, head: str, local: str
+) -> tuple[dict[str, Any], int]:
+    return _result(
+        adapter,
+        "head_mismatch",
+        f"local HEAD {local[:7]} is not PR #{pr}'s head {head[:7]}: push your "
+        "commits (or check out the PR branch), then run this again",
+        head=head,
+        local_head=local,
+    )
+
+
+def _agent_record_body(
+    adapter: ReviewerAdapter, record: dict[str, Any], findings: list[dict[str, Any]]
+) -> str:
+    """Return the PR comment that records one agent-run round (it mentions nobody)."""
+    sha7, base7 = record["head"][:7], record["base"][:7]
+    kind = "final" if record["final"] else "incremental"
+    how = "" if record["fresh_context"] else ", run inline (not a fresh context)"
+    lines = [
+        local_review_marker(record),
+        f"**{adapter.display_name}**, {kind} round {record['round']}{how}, of "
+        f"`{sha7}` against `{base7}`: {len(findings)} finding(s), "
+        f"{record['open']} unanswered.",
+        "",
+    ]
+    for finding in findings[:_MAX_LISTED]:
+        where = finding["path"] + (f":{finding['line']}" if finding["line"] else "")
+        lines.append(
+            f"- **{finding['severity']}** `{where}` {finding['title']} -- "
+            f"{finding['disposition']}"
+        )
+    if len(findings) > _MAX_LISTED:
+        lines.append(f"- …and {len(findings) - _MAX_LISTED} more")
+    lines += [
+        "",
+        "<sub>Recorded by `local_review.py --record`: the agent ran this review "
+        "itself. Not a review request.</sub>",
+    ]
+    return "\n".join(lines)
+
+
+def record(
+    repo: str,
+    pr: int,
+    adapter: ReviewerAdapter,
+    caps: RoundCaps,
+    deps: Deps,
+    findings_text: str,
+    *,
+    final: bool,
+    inline: bool,
+) -> tuple[dict[str, Any], int]:
+    """Record a review round the agent ran itself, within its budget.
+
+    Checks, in order: the local HEAD is the PR head; the findings parse and are
+    well-formed; an incremental round on a head that already has one is
+    ``already_reviewed``; the incremental budget allows it (a final round is never
+    refused for budget). Then it posts one PR comment carrying the marker.
+
+    The record's ``round`` is the incremental count plus one in its phase for an
+    incremental round, and the count of counted final rounds plus one for a final
+    round. ``open`` counts findings whose disposition is ``fix``.
+
+    Parameters
+    ----------
+    repo : str
+        Repository as ``owner/name``.
+    pr : int
+        Pull request number.
+    adapter : ReviewerAdapter
+        The local adapter.
+    caps : RoundCaps
+        Round caps.
+    deps : Deps
+        Injected GitHub, git, post, sleep and writer-check calls.
+    findings_text : str
+        The findings JSON.
+    final : bool
+        Record a final (whole-PR) round rather than an incremental one.
+    inline : bool
+        The review ran in the agent's own context, not a fresh one.
+
+    Returns
+    -------
+    tuple[dict[str, Any], int]
+        The JSON result and its exit code.
+    """
+    try:
+        head, base_ref, local = _confirmed_head(deps, repo, pr)
+        if local != head:
+            return _mismatch(adapter, pr, head, local)
+        comments = deps.gh(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate"])
+        reviews = deps.gh(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"])
+    except subprocess.CalledProcessError as exc:
+        return _result(
+            adapter,
+            "failed",
+            f"could not read PR #{pr}'s head: `{' '.join(map(str, exc.cmd[:3]))}` "
+            f"failed: {_stderr(exc)}",
+        )
+    try:
+        findings = validate_findings(json.loads(findings_text))
+    except (json.JSONDecodeError, ValueError) as exc:
+        return _result(adapter, "invalid_findings", f"findings are malformed: {exc}")
+    state = agent_review_state(
+        comments or [],
+        adapter,
+        caps,
+        head,
+        reviews=reviews or [],
+        writer_check=deps.writer_check,
+    )
+    phase = state["phase"]
+    used, cap = state[phase]["used"], state[phase]["cap"]
+    if not final:
+        if state["reviewed_head"]:
+            return _result(
+                adapter,
+                "already_reviewed",
+                f"{head[:7]} already has an incremental round: push new commits "
+                "first",
+                head=head,
+            )
+        if not state["allowed"]:
+            return _result(
+                adapter,
+                "budget_spent",
+                f"all {cap} incremental round(s) {phase.replace('_', ' ')} are used",
+                phase=phase,
+                used=used,
+                cap=cap,
+            )
+    try:
+        deps.git(["fetch", "--quiet", "origin", base_ref])
+        base = deps.git(["merge-base", "HEAD", f"origin/{base_ref}"])
+    except subprocess.CalledProcessError as exc:
+        return _result(
+            adapter,
+            "failed",
+            f"could not find the merge base with origin/{base_ref}: {_stderr(exc)}",
+        )
+    number = state["final_rounds"] + 1 if final else used + 1
+    rec = {
+        "reviewer": adapter.key,
+        "head": head,
+        "base": base,
+        "round": number,
+        "phase": phase,
+        "final": final,
+        "findings": len(findings),
+        "open": sum(1 for f in findings if disposition_kind(f["disposition"]) == "fix"),
+        "fresh_context": not inline,
+    }
+    body = _agent_record_body(adapter, rec, findings)
+    try:
+        url = deps.post(repo, pr, body)
+    except subprocess.CalledProcessError as exc:
+        return _result(
+            adapter,
+            "failed",
+            f"recording the round on PR #{pr} failed: {_stderr(exc)}; post "
+            "`record_body` as a PR comment once the PR is reachable",
+            findings=findings,
+            record_body=body,
+        )
+    return _result(
+        adapter,
+        "reviewed",
+        f"{'final' if final else 'incremental'} round {number}: "
+        f"{len(findings)} finding(s), {rec['open']} unanswered",
+        phase=phase,
+        round=number,
+        final=final,
+        head=head,
+        base=base,
+        findings=findings,
+        open=rec["open"],
+        comment_url=url,
+    )
+
+
 def review(
     repo: str, pr: int, adapter: ReviewerAdapter, caps: RoundCaps, deps: Deps
 ) -> tuple[dict[str, Any], int]:
@@ -373,30 +616,22 @@ def review(
             **extra,
         }, EXIT_CODES[status]
 
+    if adapter.kind == "local":
+        return done(
+            "record_required",
+            f"{adapter.display_name} runs no command: run the review yourself and "
+            "record it with `--record findings.json` (see "
+            "references/reviewers/harness.md)",
+        )
     if spec is None:
         return done(
             "not_configured",
             f"{adapter.display_name} has no local review: use PR review rounds",
         )
     try:
-        pull = deps.gh(["api", f"repos/{repo}/pulls/{pr}"])
-        head, base_ref = pull["head"]["sha"], pull["base"]["ref"]
-        local = deps.git(["rev-parse", "HEAD"])
-        if local != head and _pushed(deps, pull["head"]["ref"], local):
-            # Pushed, but the PR API hasn't caught up yet: wait for it briefly.
-            for _ in range(_API_CATCH_UP_TRIES):
-                deps.sleep(_API_CATCH_UP_SECONDS)
-                head = deps.gh(["api", f"repos/{repo}/pulls/{pr}"])["head"]["sha"]
-                if head == local:
-                    break
+        head, base_ref, local = _confirmed_head(deps, repo, pr)
         if local != head:
-            return done(
-                "head_mismatch",
-                f"local HEAD {local[:7]} is not PR #{pr}'s head {head[:7]}: push your "
-                "commits (or check out the PR branch), then run this again",
-                head=head,
-                local_head=local,
-            )
+            return _mismatch(adapter, pr, head, local)
         comments = deps.gh(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate"])
         # A human's change request after the final review buys more local rounds.
         reviews = deps.gh(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"])
@@ -544,7 +779,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--config", type=Path, default=None, help="reviewer config path"
     )
+    parser.add_argument(
+        "--record",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="record an agent-run round from this findings JSON (local adapter)",
+    )
+    parser.add_argument("--final", action="store_true", help="with --record")
+    parser.add_argument("--inline", action="store_true", help="with --record")
     args = parser.parse_args(argv)
+    if (args.final or args.inline) and args.record is None:
+        print("--final and --inline need --record", file=sys.stderr)
+        return 64
     try:
         adapter = load_reviewer(args.config)
         caps = load_round_caps(args.config)
@@ -555,7 +802,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (FileNotFoundError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 64
-    result, code = review(args.repo, args.pr, adapter, caps, real_deps())
+    if args.record is not None:
+        if adapter.kind != "local":
+            print(
+                f"--record is for a local adapter; {adapter.key} is a PR reviewer",
+                file=sys.stderr,
+            )
+            return 64
+        try:
+            text = args.record.read_text()
+        except OSError as exc:
+            print(f"cannot read findings file {args.record}: {exc}", file=sys.stderr)
+            return 64
+        result, code = record(
+            args.repo,
+            args.pr,
+            adapter,
+            caps,
+            real_deps(),
+            text,
+            final=args.final,
+            inline=args.inline,
+        )
+    else:
+        result, code = review(args.repo, args.pr, adapter, caps, real_deps())
     print(json.dumps(result, indent=2))
     return code
 
