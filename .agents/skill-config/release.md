@@ -48,7 +48,10 @@ opens a PR and turns on auto-merge. The skill only follows it; it never merges.
    waiting on the state, not a fixed sleep (`.agents/rules/shared/no-hardcoded-waits.md`).
    If the checks are green but the PR stays open, report its `mergeStateStatus` and
    `reviewDecision` (`gh pr view <n> --json state,mergeStateStatus,reviewDecision`)
-   to the user instead of waiting forever. If a check fails, report it and fix it
+   to the user instead of waiting forever. `review-gate` passes this PR without a
+   review (the release-pin lane); if it is red with "no final round" for over 30
+   minutes, someone else pushed to the branch, or the lane file doesn't name the bot
+   that opened the PR. If a check fails, report it and fix it
    like any PR (`pr-check-scope`, then `resolve-pr-concerns` where it's installed).
 3. **No PR was needed**: the job says it was already pinned, or that a
    newer release exists ("not moving the pin backwards"). Report it, done. An empty
@@ -71,7 +74,9 @@ opens a PR and turns on auto-merge. The skill only follows it; it never merges.
    `git switch -c release-pin-vX.Y.Z origin/main`, `make skills_lock TAG=vX.Y.Z`,
    commit and push (the `push-every-commit` rule), then open a PR that names the
    release it pins. The PR follows this repo's normal PR rules: the pre-PR check
-   `pr-check-scope` requires, and green CI, before you call it ready. The user
+   `pr-check-scope` requires, green CI, and a final review round
+   (`resolve-pr-concerns`), before you call it ready: `review-gate`'s release-pin lane
+   passes only the bot's own PR. The user
    merges it, or gives a one-off OK to merge it or turn on its auto-merge. The skill never does either on its own.
 
 ## Red flags (on top of the skill's)

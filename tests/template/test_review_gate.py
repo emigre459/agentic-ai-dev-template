@@ -44,6 +44,14 @@ gate_status = review_gate.gate_status
 REPO = "owner/repo"
 
 
+@pytest.fixture(autouse=True)
+def _no_release_pin_lane(monkeypatch: Any, tmp_path: Path) -> None:
+    """Keep this repo's own release-pin lane out of every other test."""
+    monkeypatch.setattr(
+        review_gate, "RELEASE_PIN_LANE_FILE", tmp_path / "no-release-pin-lane.json"
+    )
+
+
 def _state(**over: Any) -> dict[str, Any]:
     state: dict[str, Any] = {
         "head_sha": "0123456789abcdef0123456789abcdef01234567",
@@ -1454,6 +1462,228 @@ def test_empty_and_dot_lock_keys_are_skipped(tmp_path: Path) -> None:
         ".agents/skills/ok",
         ".claude/skills/ok",
     )
+
+
+# --- the release-pin lane (#189) -------------------------------------------------
+
+PIN_BOT = "acme-skills[bot]"
+PIN_LOCK = ".github/template-skills-lock.json"
+
+
+def _pin_pull(**over: Any) -> dict[str, Any]:
+    pull: dict[str, Any] = {
+        "user": {"login": PIN_BOT},
+        "head": {
+            "ref": "release-pin-v1.2.3",
+            "sha": SHA,
+            "repo": {"full_name": REPO},
+        },
+        "base": {"ref": "main", "repo": {"default_branch": "main"}},
+        "changed_files": 1,
+    }
+    pull.update(over)
+    return pull
+
+
+def _pin_head(**over: Any) -> dict[str, Any]:
+    return {**_pin_pull()["head"], **over}
+
+
+_PIN_FILES = [{"filename": PIN_LOCK, "status": "modified"}]
+
+
+def _pin_status(**over: Any) -> Any:
+    args: dict[str, Any] = {
+        "pull": _pin_pull(),
+        "files": _PIN_FILES,
+        "authors": (PIN_BOT,),
+        "repo": REPO,
+        "pusher": PIN_BOT,
+        **over,
+    }
+    return review_gate.release_pin_status(**args)
+
+
+def test_release_pin_passes_the_bots_lock_only_pr() -> None:
+    assert _pin_status() == review_gate.RELEASE_PIN_STATUS
+    assert len(review_gate.RELEASE_PIN_STATUS[1]) <= 140
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"authors": None},
+        {"pull": _pin_pull(user={"login": "alice"})},
+        {"pusher": "alice"},
+        {"pusher": None},
+        {"pull": _pin_pull(head=_pin_head(repo={"full_name": "evil/repo"}))},
+        {"pull": _pin_pull(head=_pin_head(repo=None))},
+        {"pull": _pin_pull(head=_pin_head(ref="skills-update"))},
+        {"pull": _pin_pull(head=_pin_head(ref="release-pin-v1.2.3-x"))},
+        {"pull": _pin_pull(head=_pin_head(ref="release-pin-v1.2.3\n"))},
+        {"pull": _pin_pull(head=_pin_head(ref="x/release-pin-v1.2.3"))},
+        {"pull": _pin_pull(base={"ref": "other", "repo": {"default_branch": "main"}})},
+        {"files": []},
+        {"files": [{"filename": "README.md", "status": "modified"}]},
+        {
+            "files": [*_PIN_FILES, {"filename": "src/x.py", "status": "added"}],
+            "pull": _pin_pull(changed_files=2),
+        },
+        {"files": [{"filename": PIN_LOCK, "status": "removed"}]},
+        {"files": [{"filename": PIN_LOCK, "status": "added"}]},
+        {
+            "files": [
+                {
+                    "filename": PIN_LOCK,
+                    "status": "renamed",
+                    "previous_filename": "src/x.py",
+                }
+            ]
+        },
+        {"pull": _pin_pull(changed_files=2)},
+    ],
+    ids=[
+        "no-lane",
+        "wrong-author",
+        "pushed-by-a-person",
+        "no-pusher",
+        "fork",
+        "no-head-repo",
+        "other-branch",
+        "branch-suffix",
+        "branch-newline",
+        "branch-prefix",
+        "other-base",
+        "no-files",
+        "other-file",
+        "extra-file",
+        "lock-removed",
+        "lock-added",
+        "renamed-onto-the-lock",
+        "capped-file-list",
+    ],
+)
+def test_release_pin_refuses(over: dict[str, Any]) -> None:
+    assert _pin_status(**over) is None
+
+
+def test_release_pin_config_loading(tmp_path: Path, capsys: Any) -> None:
+    path = tmp_path / "release-pin-lane.json"
+    assert review_gate.load_release_pin_authors(path) is None
+    assert capsys.readouterr().err == ""
+    path.write_text(json.dumps({"authors": [PIN_BOT], "description": "x"}))
+    assert review_gate.load_release_pin_authors(path) == (PIN_BOT,)
+    for bad in ('{"authors": []}', '{"authors": [""]}', "{}", "[]", "not json"):
+        path.write_text(bad)
+        assert review_gate.load_release_pin_authors(path) is None, bad
+        assert str(path) in capsys.readouterr().err
+
+
+def test_release_pin_lane_matches_the_release_workflow() -> None:
+    """The branch and the lock the lane accepts are the ones release.yml writes."""
+    release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert 'branch="release-pin-${TAG}"' in release
+    assert f"lock={review_gate.RELEASE_PIN_LOCK}\n" in release
+    assert review_gate._RELEASE_PIN_BRANCH.fullmatch("release-pin-v0.6.2")
+    lane = REPO_ROOT / ".github" / "release-pin-lane.json"
+    assert review_gate.load_release_pin_authors(lane)
+
+
+def _pin_run(
+    monkeypatch: Any,
+    tmp_path: Path,
+    *,
+    activity: Any = None,
+    lane: bool = True,
+    state: dict[str, Any] | None = None,
+    reviewer: bool = True,
+    **over: Any,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Run the gate on a re-pin PR; return (posts, the API paths it read)."""
+    _codeowners(monkeypatch, tmp_path, "docs/ @owner\n")
+    lane_file = tmp_path / "release-pin-lane.json"
+    if lane:
+        lane_file.write_text(json.dumps({"authors": [PIN_BOT]}))
+    monkeypatch.setattr(review_gate, "RELEASE_PIN_LANE_FILE", lane_file)
+    monkeypatch.setattr(review_gate, "SKILLS_UPDATE_LANE_FILE", tmp_path / "absent")
+    review_gate._cached_release_pin_authors.cache_clear()
+    review_gate._cached_skills_update_lane.cache_clear()
+    if activity is None:
+        activity = [{"after": SHA, "actor": {"login": PIN_BOT}}]
+    pull = _pin_pull(**over)
+    reads: list[str] = []
+
+    def gh_json(args: list[str]) -> Any:
+        reads.append(args[-1])
+        if args[-1] == f"repos/{REPO}/pulls/1":
+            return pull
+        if args[-1].startswith(f"repos/{REPO}/pulls/1/reviews"):
+            return []
+        if "/activity?" in args[-1]:
+            assert args[-1] == (
+                f"repos/{REPO}/activity" "?ref=refs/heads/release-pin-v1.2.3&per_page=1"
+            )
+            if isinstance(activity, Exception):
+                raise activity
+            return activity
+        return _PIN_FILES
+
+    monkeypatch.setattr(review_gate.reviewer_state, "_gh_json", gh_json)
+    head = _Head([state or _state(verdict="none")])
+    monkeypatch.setattr(review_gate.reviewer_state, "collect_state", head.collect)
+    posts: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        review_gate, "_current_gate_status", lambda r, s: posts[-1] if posts else None
+    )
+    monkeypatch.setattr(
+        review_gate, "_post", lambda r, sha, st, desc: posts.append((st, desc))
+    )
+    adapter = reviewer_state.load_reviewer(key="coderabbit") if reviewer else None
+    review_gate.post_for_pr(REPO, 1, adapter)
+    return posts, reads
+
+
+@pytest.mark.parametrize("reviewer", [True, False])
+def test_a_release_pin_pr_passes_the_gate(
+    monkeypatch: Any, tmp_path: Path, reviewer: bool
+) -> None:
+    posts, _ = _pin_run(monkeypatch, tmp_path, reviewer=reviewer)
+    assert posts == [review_gate.RELEASE_PIN_STATUS]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"lane": False},
+        {"activity": [{"after": SHA, "actor": {"login": "alice"}}]},
+        {"activity": [{"after": "1" * 40, "actor": {"login": PIN_BOT}}]},
+        {"activity": subprocess.CalledProcessError(1, "gh")},
+        {"head": _pin_head(sha="9" * 40)},
+    ],
+    ids=["no-lane", "person-pushed", "lagging-log", "unreadable-log", "moved-head"],
+)
+def test_a_release_pin_pr_outside_the_lane_needs_a_review(
+    monkeypatch: Any, tmp_path: Path, case: dict[str, Any]
+) -> None:
+    posts, _ = _pin_run(monkeypatch, tmp_path, **case)
+    assert [p[0] for p in posts] == ["failure"]
+
+
+def test_a_persons_pr_reads_no_activity_for_the_release_pin_lane(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    posts, reads = _pin_run(monkeypatch, tmp_path, user={"login": "alice"})
+    assert [p[0] for p in posts] == ["failure"]
+    assert not [r for r in reads if "/activity?" in r]
+
+
+def test_a_release_pin_pr_with_open_threads_fails(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(review_gate, "_threads_enforced", lambda repo, base: False)
+    state = _state(verdict="none", open_findings=_TWO_OPEN)
+    posts, _ = _pin_run(monkeypatch, tmp_path, state=state)
+    assert posts == [("failure", "2 CodeRabbit thread(s) still open")]
 
 
 # --- The gate warns when it cannot read the reviewer's check runs (#156) ------

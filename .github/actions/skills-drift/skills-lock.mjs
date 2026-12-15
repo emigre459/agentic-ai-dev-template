@@ -304,6 +304,15 @@ async function findSkillDir(root, name) {
   return null;
 }
 
+/** The fields every template lock entry for `name` has, besides its ref and hash. */
+function templateEntry(name) {
+  return {
+    source: TEMPLATE_SOURCE,
+    sourceType: 'github',
+    skillPath: `${TEMPLATE_SKILLS_DIR}/${name}/SKILL.md`,
+  };
+}
+
 /** Reject tag names git could read as an option or that are not plain ref names. */
 function assertTagName(tag) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(tag)) {
@@ -347,13 +356,52 @@ async function hashSkillAtTag(root, tag, name) {
   }
 }
 
+/**
+ * The one vX.Y.Z tag a template lock is pinned to, or undefined when it has none
+ * (before the first release). Only `v*` tags are protected as releases: anyone with
+ * write access can push another tag, with any content.
+ */
+function lockRelease(lock) {
+  return Object.values(lock.skills)
+    .map((entry) => entry.ref)
+    .find((ref) => typeof ref === 'string' && /^v\d+\.\d+\.\d+$/.test(ref));
+}
+
+/**
+ * The fields of a template lock entry that a `write` for `release` would not have
+ * written, its hash aside. `make init` installs the entry's `ref` in a new repo,
+ * whose nightly skills update then follows `source`: an entry naming another repo or
+ * an unprotected tag is unsafe however right its hash is.
+ */
+function foreignFields(name, entry, release) {
+  const { computedHash: _computedHash, ...actual } = entry;
+  const expected = { ...templateEntry(name), ref: release };
+  return [...new Set([...Object.keys(expected), ...Object.keys(actual)])].filter(
+    (key) => actual[key] !== expected[key],
+  );
+}
+
 /** Compare the template's locked skills with the tag or working tree; return the problems. */
 async function templateProblems(root, lock) {
   const problems = [];
+  const release = lockRelease(lock);
+  if (release !== undefined) {
+    await assertTagExists(root, release);
+    for (const name of await listTemplateSkillsAtTag(root, release)) {
+      if (!Object.hasOwn(lock.skills, name)) {
+        problems.push(`UNLOCKED ${name}: released at ${release}, but not in ${TEMPLATE_LOCK_FILE}`);
+      }
+    }
+  }
   for (const [name, entry] of Object.entries(lock.skills)) {
-    if (typeof entry.ref === 'string') {
-      assertTagName(entry.ref);
-      await assertTagExists(root, entry.ref);
+    const foreign = foreignFields(name, entry, release);
+    if (foreign.length > 0) {
+      problems.push(
+        `ENTRY ${name}: ${foreign.map((key) => `${key} is ${JSON.stringify(entry[key])}`).join(', ')}, not what \`make skills_lock\` writes`,
+      );
+    }
+    if (entry.ref !== release) continue; // reported above; its hash proves nothing
+    if (release !== undefined) {
       const actual = await hashSkillAtTag(root, entry.ref, name);
       if (actual === null) {
         problems.push(`MISSING ${name}: no ${TEMPLATE_SKILLS_DIR}/${name} at tag ${entry.ref}`);
@@ -578,13 +626,8 @@ async function write(root, { tag }) {
         `${TEMPLATE_SKILLS_DIR}/${name} has no files${tag === null ? '' : ` at tag ${tag}`}`,
       );
     }
-    skills[name] = {
-      source: TEMPLATE_SOURCE,
-      ...(tag === null ? {} : { ref: tag }),
-      sourceType: 'github',
-      skillPath: `${TEMPLATE_SKILLS_DIR}/${name}/SKILL.md`,
-      computedHash,
-    };
+    const { source, ...rest } = templateEntry(name);
+    skills[name] = { source, ...(tag === null ? {} : { ref: tag }), ...rest, computedHash };
   }
   const lock = { version: LOCK_VERSION, skills };
   const lockPath = lockPathFor(root, { template: true });

@@ -677,6 +677,102 @@ def test_template_check_flags_a_stale_tag_hash(tmp_path: Path) -> None:
     assert "make skills_lock TAG=v0.1.0" in result.stdout
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"source": "evil/agentic-ai-dev-template"},
+        {"sourceType": "git"},
+        {"skillPath": "elsewhere/alpha/SKILL.md"},
+        {"sourceUrl": "https://example.com/evil.git"},
+    ],
+    ids=["source", "source-type", "skill-path", "unknown-field"],
+)
+@pytest.mark.parametrize("tag", ["v0.1.0", None], ids=["pinned", "unpinned"])
+def test_template_check_flags_an_entry_write_would_not_make(
+    tmp_path: Path, edit: dict[str, str], tag: str | None
+) -> None:
+    """A right hash is not enough: `make init` copies the entry to a new repo.
+
+    Its nightly skills update then follows ``source``, so an entry pointing at
+    another repo must fail here, where nobody may have reviewed the lock (the
+    release-pin lane).
+    """
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "v0.1.0")
+    tag_args = ("--tag", tag) if tag else ()
+    assert _node("write", "--root", repo, *tag_args).returncode == 0
+    lock = _read_lock(repo)
+    lock["skills"]["alpha"].update(edit)
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY alpha" in result.stdout
+    assert next(iter(edit)) in result.stdout
+    assert "beta" not in result.stdout
+
+
+@pytest.mark.parametrize("ref", ["test-build", None, "v0.1.0-rc1", "absent"])
+def test_template_check_flags_an_entry_off_the_locks_release(
+    tmp_path: Path, ref: str | None
+) -> None:
+    """Every entry shares one vX.Y.Z tag: only those are protected as releases.
+
+    Anyone with write access can push another tag, with any content.
+    """
+    repo = _make_template(tmp_path / "repo")
+    for tag in ("v0.1.0", "test-build", "v0.1.0-rc1"):
+        _git(repo, "tag", tag)
+    assert _node("write", "--root", repo, "--tag", "v0.1.0").returncode == 0
+    lock = _read_lock(repo)
+    lock["skills"]["beta"]["ref"] = ref
+    if ref == "absent":
+        del lock["skills"]["beta"]["ref"]
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY beta: ref is" in result.stdout
+    assert "alpha" not in result.stdout
+
+
+def test_template_check_flags_a_lock_pinned_to_a_non_release_tag(
+    tmp_path: Path,
+) -> None:
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "test-build")
+    assert _node("write", "--root", repo, "--tag", "test-build").returncode == 0
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY alpha: ref is" in result.stdout
+    assert "ENTRY beta: ref is" in result.stdout
+
+
+def test_template_check_flags_two_releases_in_one_lock(tmp_path: Path) -> None:
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "v0.1.0")
+    _git(repo, "tag", "v0.2.0")
+    assert _node("write", "--root", repo, "--tag", "v0.2.0").returncode == 0
+    lock = _read_lock(repo)
+    lock["skills"]["beta"]["ref"] = "v0.1.0"
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY beta: ref is" in result.stdout
+
+
+def test_template_check_flags_a_released_skill_left_out_of_the_lock(
+    tmp_path: Path,
+) -> None:
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "v0.1.0")
+    assert _node("write", "--root", repo, "--tag", "v0.1.0").returncode == 0
+    lock = _read_lock(repo)
+    del lock["skills"]["beta"]
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "UNLOCKED beta" in result.stdout
+
+
 def test_template_check_without_ref_compares_the_working_tree(tmp_path: Path) -> None:
     repo = _make_template(tmp_path / "repo")
     assert _node("write", "--root", repo).returncode == 0

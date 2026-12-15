@@ -439,8 +439,8 @@ the head:
 `merge_gate.py` reports the same two blockers: `<name> has no final round on the
 current head — record one with local_review.py --record --final` and `N <name>
 finding(s) unanswered on the current head`. `wait_for_pr_checks.py`
-waits on CI only: there is no reviewer check to wait for. The docs-only and
-skills-update lanes and the CODEOWNERS half work as with any reviewer.
+waits on CI only: there is no reviewer check to wait for. The docs-only,
+skills-update and release-pin lanes and the CODEOWNERS half work as with any reviewer.
 
 The workflow runs the default branch's copy of the gate script and config, so a PR
 that changes them is gated by the old ones. The PR that made `harness` the
@@ -489,12 +489,12 @@ before recording it.
 
 ## PRs with no writer's agent behind them
 
-The gate has no exemption lane. A PR that no writer's agent reviews never gets a
+Outside the opt-in lanes (`SKILL.md` Step 5b), the gate has no exemption. A PR that no writer's agent reviews never gets a
 counted round, so with `review-gate` required its gate stays red until a writer's
 agent records a final round on it:
 
 - Dependabot and Renovate PRs;
-- PRs a GitHub App opens, outside the opt-in skills-update lane;
+- PRs a GitHub App opens, outside the opt-in skills-update and release-pin lanes;
 - a PR a person pushes without an agent;
 - rounds recorded under a bot account.
 

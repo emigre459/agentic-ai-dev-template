@@ -938,6 +938,9 @@ def _collapse_template(
         # The template repo's own release notes (hold a release that changes no
         # skill): about publishing the skills, not about a new repo's releases.
         root / ".agents" / "skill-config" / "release.md",
+        # The review gate's exemption for the template's own release bot: a new
+        # repo must not trust it.
+        root / ".github" / "release-pin-lane.json",
     ]
     if stack == "react":
         to_remove += [
