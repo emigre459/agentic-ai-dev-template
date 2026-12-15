@@ -29,6 +29,9 @@ def _load(name: str) -> ModuleType:
 
 reviewer_state = _load("reviewer_state")
 human_review = _load("human_review")
+_load("path_owners")  # review_gate imports it by name
+merge_gate = _load("merge_gate")
+review_gate = _load("review_gate")
 
 
 def _write(tmp_path: Path, reviewers: dict[str, Any]) -> Path:
@@ -579,3 +582,189 @@ def test_collect_state_never_reads_graphql_for_a_local_adapter(
     monkeypatch.setattr(reviewer_state, "_gh_json", gh)
     s = reviewer_state.collect_state("o/r", 7, _adapter(tmp_path), RoundCaps())
     assert s["verdict"] == "none" and s["unthreaded_findings"] == []
+
+
+# --- The gates ------------------------------------------------------------------
+
+NAME = "Harness reviewer"
+
+
+def _gstate(final: dict[str, Any] | None, **local: Any) -> dict[str, Any]:
+    return {
+        "head_sha": HEAD,
+        "reviewer_name": NAME,
+        "verdict": "none" if final is None else "pass",
+        "open_findings": [],
+        "unindexed_threads": 0,
+        "local_review": {
+            "configured": True,
+            "kind": "local",
+            "head_final": final,
+            "unverified_authors": [],
+            **local,
+        },
+    }
+
+
+def _final(open_: int = 0, findings: int | None = None, **over: Any) -> dict[str, Any]:
+    record = {
+        "round": 1,
+        "findings": open_ if findings is None else findings,
+        "open": open_,
+        "fresh_context": True,
+    }
+    record.update(over)
+    return record
+
+
+def test_gate_with_no_final_round_names_the_command() -> None:
+    assert review_gate.gate_status(_gstate(None)) == (
+        "failure",
+        (
+            f"{NAME}: no final round on {HEAD[:7]}: "
+            "record one with local_review.py --record --final"
+        ),
+    )
+
+
+def test_gate_names_the_access_check_for_unverified_authors() -> None:
+    state = _gstate(None, unverified_authors=["mallory", "eve"])
+    assert review_gate.gate_status(state) == (
+        "failure",
+        (
+            f"{NAME}: could not verify write access for mallory, eve; "
+            "see references/reviewers/harness.md"
+        ),
+    )
+
+
+def test_gate_fails_on_unanswered_findings() -> None:
+    assert review_gate.gate_status(_gstate(_final(open_=2, findings=3))) == (
+        "failure",
+        f"{NAME}: 2 finding(s) unanswered on {HEAD[:7]}",
+    )
+
+
+def test_gate_passes_on_an_answered_final_round() -> None:
+    assert review_gate.gate_status(_gstate(_final(open_=0, findings=3))) == (
+        "success",
+        f"{NAME}: final round on {HEAD[:7]}, 3 finding(s) answered",
+    )
+
+
+def test_gate_marks_an_inline_final_round() -> None:
+    status, text = review_gate.gate_status(_gstate(_final(fresh_context=False)))
+    assert status == "success" and text.endswith(" (inline)")
+
+
+def test_gate_on_a_moved_head_names_the_new_head() -> None:
+    # collect_local_state finds no final on HEAD (the final was on OLD).
+    state = _gstate(None)
+    state["head_sha"] = HEAD
+    status, text = review_gate.gate_status(state)
+    assert status == "failure" and HEAD[:7] in text and OLD[:7] not in text
+
+
+def test_the_new_gate_path_beats_the_old_local_review_branch() -> None:
+    # configured is True here too: kind must be checked first.
+    assert review_gate.gate_status(_gstate(_final()))[0] == "success"
+
+
+def _merge(**over: Any) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        "check_conclusions": {},
+        "merge_state_status": "CLEAN",
+        "unresolved_thread_total": 0,
+        "reviewer_verdict": "none",
+        "reviewer_name": NAME,
+        "agent_review": True,
+        "agent_final": None,
+    }
+    kwargs.update(over)
+    report: dict[str, Any] = merge_gate.evaluate_gate(**kwargs)
+    return report
+
+
+def test_merge_gate_blocks_without_a_final_round() -> None:
+    report = _merge()
+    assert report["blockers"] == [
+        (
+            f"{NAME} has no final round on the current head "
+            "\u2014 record one with local_review.py --record --final"
+        )
+    ]
+    assert "trigger" not in " ".join(report["blockers"])
+
+
+def test_merge_gate_blocks_on_unanswered_findings() -> None:
+    report = _merge(agent_final=_final(open_=2))
+    assert report["blockers"] == [f"2 {NAME} finding(s) unanswered on the current head"]
+
+
+def test_merge_gate_passes_on_an_answered_final_round() -> None:
+    report = _merge(agent_final=_final(open_=0, findings=2), reviewer_verdict="pass")
+    assert report["mergeable"] is True and report["blockers"] == []
+
+
+def test_merge_gate_gives_no_trigger_or_final_comment_advice() -> None:
+    report = _merge(
+        reviewer_verdict="none",
+        final_review_outcome="not_requested",
+        trigger_comment="@bot review",
+        final_review_comment="@bot full review",
+    )
+    text = " ".join(report["blockers"])
+    assert "@bot" not in text and "trigger" not in text
+
+
+def test_want_gates_a_local_adapter_in_the_usual_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _gstate(_final())
+    monkeypatch.setattr(
+        review_gate.reviewer_state, "collect_state", lambda r, p, a: state
+    )
+    monkeypatch.setattr(review_gate, "_skills_update", lambda r, p, h: (h, None))
+    monkeypatch.setattr(review_gate, "_docs_only", lambda r, p, h: None)
+    owners = ("failure", "CODEOWNERS approval missing")
+    monkeypatch.setattr(review_gate, "ownership_gate_status", lambda r, p, h: owners)
+    assert review_gate._want("o/r", 7, _adapter_obj())[1] == owners
+    monkeypatch.setattr(review_gate, "ownership_gate_status", lambda r, p, h: None)
+    assert review_gate._want("o/r", 7, _adapter_obj())[1][0] == "success"
+    monkeypatch.setattr(review_gate, "_docs_only", lambda r, p, h: ("success", "docs"))
+    assert review_gate._want("o/r", 7, _adapter_obj())[1] == ("success", "docs")
+
+
+def _adapter_obj() -> Any:
+    return object()  # collect_state is stubbed: the adapter is never read
+
+
+def test_collect_and_evaluate_passes_a_local_adapter_through_the_agent_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = _adapter(tmp_path)
+    state = _gstate(_final(open_=1))
+    monkeypatch.setattr(
+        merge_gate, "load_config", lambda p=None: (adapter, RoundCaps(), [])
+    )
+    monkeypatch.setattr(
+        merge_gate,
+        "_gh_json",
+        lambda a: {
+            "state": "OPEN",
+            "mergeStateStatus": "CLEAN",
+            "headRefOid": HEAD,
+            "baseRefName": "main",
+        },
+    )
+    monkeypatch.setattr(merge_gate, "branch_rules", lambda r, b: [])
+    monkeypatch.setattr(merge_gate, "check_conclusions", lambda r, h: {})
+    monkeypatch.setattr(merge_gate, "unresolved_threads", lambda r, p: 0)
+    monkeypatch.setattr(
+        merge_gate.human_review, "standing_requests", lambda r, p, b: []
+    )
+    monkeypatch.setattr(
+        merge_gate.reviewer_state, "collect_state", lambda r, p, a, c: state
+    )
+    report = merge_gate.collect_and_evaluate("o/r", 7)
+    assert f"1 {NAME} finding(s) unanswered on the current head" in report["blockers"]

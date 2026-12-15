@@ -442,6 +442,47 @@ def _thread_hold(
     return None
 
 
+def _agent_gate_status(state: Mapping[str, Any]) -> tuple[str, str]:
+    """Gate a harness reviewer on its final round on the current head.
+
+    The coding agent's own subagents review the PR and record rounds as
+    ``local-review:v1`` marker comments. Only a counted final round on the head
+    passes; a moved head has none yet, so it fails naming the new head.
+
+    Parameters
+    ----------
+    state : Mapping[str, Any]
+        Local-adapter state from ``reviewer_state.collect_local_state``.
+
+    Returns
+    -------
+    tuple[str, str]
+        The commit-status state and its clipped description.
+    """
+    name, sha7 = state["reviewer_name"], state["head_sha"][:7]
+    local = state["local_review"]
+    final = local.get("head_final")
+    if final is None:
+        logins = local.get("unverified_authors") or []
+        if logins:
+            return "failure", _clip(
+                f"{name}: could not verify write access for {', '.join(logins)}; "
+                "see references/reviewers/harness.md"
+            )
+        return "failure", _clip(
+            f"{name}: no final round on {sha7}: "
+            "record one with local_review.py --record --final"
+        )
+    if final["open"] > 0:
+        return "failure", _clip(
+            f"{name}: {final['open']} finding(s) unanswered on {sha7}"
+        )
+    inline = "" if final.get("fresh_context", True) else " (inline)"
+    return "success", _clip(
+        f"{name}: final round on {sha7}, {final['findings']} finding(s) answered{inline}"
+    )
+
+
 def gate_status(
     state: Mapping[str, Any], *, threads_enforced: bool = False
 ) -> tuple[str, str]:
@@ -463,7 +504,10 @@ def gate_status(
         The commit-status state (``success``, ``pending`` or ``failure``) and its
         clipped description.
     """
-    if (state.get("local_review") or {}).get("configured"):
+    local = state.get("local_review") or {}
+    if local.get("kind") == "local":
+        return _agent_gate_status(state)
+    if local.get("configured"):
         return _local_gate_status(state, threads_enforced=threads_enforced)
     name, sha7 = state["reviewer_name"], state["head_sha"][:7]
     trigger = state["trigger_comment"]
