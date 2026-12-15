@@ -41,7 +41,7 @@ def load(tmp_path: Path, entry: dict[str, Any]) -> Any:
     return reviewer_state.load_reviewer(_write(tmp_path, {"h": entry}))
 
 
-def test_a_local_adapter_loads(tmp_path):
+def test_a_local_adapter_loads(tmp_path: Path) -> None:
     a = load(
         tmp_path, {"kind": "local", "display_name": "Harness reviewer", "notes": None}
     )
@@ -62,31 +62,31 @@ def test_a_local_adapter_loads(tmp_path):
         "final_review_comment",
     ],
 )
-def test_a_bot_key_on_a_local_adapter_is_rejected(tmp_path, key):
+def test_a_bot_key_on_a_local_adapter_is_rejected(tmp_path: Path, key: str) -> None:
     with pytest.raises(ValueError, match=key):
         load(tmp_path, {"kind": "local", "display_name": "H", key: "x"})
 
 
-def test_a_local_adapter_needs_a_display_name(tmp_path):
+def test_a_local_adapter_needs_a_display_name(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="display_name"):
         load(tmp_path, {"kind": "local"})
 
 
-def test_a_local_adapter_validates_notes(tmp_path):
+def test_a_local_adapter_validates_notes(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="notes"):
         load(tmp_path, {"kind": "local", "display_name": "H", "notes": "/abs"})
 
 
-def test_an_unknown_kind_is_rejected(tmp_path):
+def test_an_unknown_kind_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="kind"):
         load(tmp_path, {"kind": "remote", "display_name": "H"})
 
 
-def test_shipped_bot_adapters_still_load_as_pr():
+def test_shipped_bot_adapters_still_load_as_pr() -> None:
     assert reviewer_state.load_reviewer(key="coderabbit").kind == "pr"
 
 
-def test_bot_logins_tolerate_a_local_adapter(tmp_path):
+def test_bot_logins_tolerate_a_local_adapter(tmp_path: Path) -> None:
     shipped = json.loads((_ROOT / ".github" / "pr-reviewer.json").read_text())
     bot = shipped["reviewers"]["bugbot"]
     path = _write(
