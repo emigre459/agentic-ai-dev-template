@@ -294,7 +294,10 @@ names no file is rejected.
 (A reviewer-app adapter, `"kind": "pr"` or no `kind`, needs every field the shipped
 `bugbot` and `coderabbit` entries have; the fragment shows only the new ones. A
 `"kind": "local"` adapter, like the shipped `harness` one, takes only `kind`,
-`display_name` and `notes`; see
+`display_name`, `notes`, and its review engine: `review_skill`, the skill that reviews
+each round (the template names `superpowers:requesting-code-review`, from
+https://github.com/obra/superpowers), and `fallback_prompt`, used where that skill
+isn't installed; see
 `.agents/skills/resolve-pr-concerns/references/reviewers/harness.md`.)
 
 `review_rounds` caps how many review rounds a PR gets around its one final full

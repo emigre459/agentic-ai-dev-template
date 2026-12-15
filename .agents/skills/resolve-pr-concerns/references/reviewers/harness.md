@@ -6,8 +6,9 @@ template ships active. Read this file before running or recording a review when
 app, no check of its own, no trigger or final-review comment. The coding agent that
 builds the PR reviews it with its own subagents:
 
-1. a reviewer subagent with **fresh context** reviews the round's diff with the
-   prompt below;
+1. a reviewer subagent with **fresh context** reviews the round's diff, using the
+   review skill the config names or, without it, the bundled prompt ("The review
+   engine");
 2. the agent checks each finding against the code and gives it a disposition;
 3. the agent records the round on the PR with `local_review.py --record`, as a
    `local-review:v1` marker comment;
@@ -39,10 +40,11 @@ against the PR's head and refuses when the local HEAD isn't it.
 
 1. **Open the PR** (a draft is fine) and push the head.
 2. **Pick the round's range** ("The round's range", below).
-3. **Dispatch a subagent with fresh context**, using your harness's subagent tool,
-   with the reviewer prompt below, `{range}` and `{issue}` filled in. Give it nothing
-   else: never the building session's conversation, plan or notes. With no subagent
-   tool, see "Without a subagent tool: `--inline`".
+3. **Get the review from a reviewer with fresh context**, through the first engine
+   that can run it ("The review engine"): `harness_review.py plan` prints the exact
+   request, you dispatch a subagent with it, and `harness_review.py parse` reads the
+   reply. Give the reviewer nothing else: never the building session's conversation,
+   plan or notes. With no subagent tool, see "Without a subagent tool: `--inline`".
 4. **Verify every finding yourself**, with the `superpowers:receiving-code-review`
    discipline: open the code at its `path` and `line`, follow the failure scenario
    it names, and decide whether it holds. A subagent can be wrong; so can you.
@@ -84,6 +86,56 @@ on the same head (to correct a disposition, say), and the newest one counts.
   base branch. `git fetch origin <base>`, then use
   `$(git merge-base HEAD origin/<base>)..HEAD`, the same `merge-base HEAD
   origin/<base>` the record stores as its `base`.
+
+## The review engine
+
+What reviews a round is the config's choice, in one place: the `harness` entry of
+`.github/pr-reviewer.json` ("Config"). Get the round's requests from the PR's
+worktree:
+
+```bash
+python3 <skill-dir>/scripts/harness_review.py plan --repo <owner>/<repo> --range <A>..<B> --issue <number, or none>
+```
+
+It prints `skill` (the configured skill, or `null`) and `requests`, the exact text for
+each engine. Use the first engine that can run:
+
+1. **The skill** (`requests.skill`), when `skill` is set and your harness has it
+   installed: you know which skills you have, the script doesn't. Dispatch a
+   fresh-context subagent with that text, unchanged. Any review skill works: the
+   request tells the reviewer to do the review itself and to answer in the output
+   contract, whatever format the skill asks for.
+2. **The prompt** (`requests.prompt`), otherwise: dispatch a fresh-context subagent
+   with that text.
+
+**When the config names a skill your harness doesn't have, warn the user loudly, in
+chat**, the first time it happens in a session, with the skill's name and its
+`install_url`:
+
+> ⚠️ **The review skill this repo recommends, `<name>`, isn't installed in this
+> harness, so this PR is being reviewed with the bundled fallback prompt instead.**
+> To use the recommended skill, install it: the instructions are at `<install_url>`.
+
+Then carry on with the prompt. Never install it yourself: that is the user's call.
+
+Save the reviewer's reply, exactly as it came, to a file outside the repo, and read it
+with the one parser every engine shares:
+
+```bash
+python3 <skill-dir>/scripts/harness_review.py parse <reply-file>
+```
+
+- `reviewed` (exit 0): `findings` are valid. Go on to step 4 of the round.
+- `failed` (1): the reply isn't a review: it is empty, it holds no findings array or
+  two different ones, a finding is malformed, or it holds an empty array beside other
+  text (which may be findings written as prose). `detail` says which. **A failed round
+  is not a clean round: never record a failed round**, and never rewrite the reply
+  into an array yourself. Tell the user in chat which engine failed and why, then use
+  the next engine in the order. If the prompt fails too, run it once more, then stop
+  and ask the user.
+
+`plan` can also print `failed` (the issue couldn't be read: fix that, don't pass
+`none` instead) and `config_error` (64: `detail` names the key to fix).
 
 ## The reviewer prompt
 
@@ -193,12 +245,12 @@ without one.
 
 ## Without a subagent tool: `--inline`
 
-A harness that can't dispatch a subagent runs the same prompt in its own context:
+A harness that can't dispatch a subagent runs the same request in its own context:
 put the building work aside, re-read only the diff, the issue and the rules the
 prompt names, review as the prompt says, then verify and disposition the findings
 as usual and record with `--inline`. The record then carries
 `"fresh_context": false`, its comment says "run inline (not a fresh context)", and
-the gate's success text ends in "(inline)". An inline review shares the author's
+the gate's success text ends in "(inline)". Pass `--engine` as usual. An inline review shares the author's
 blind spots, so use a subagent whenever the harness has one.
 
 ## Recording a round
@@ -207,9 +259,13 @@ Write the findings, each with its `disposition`, to a file (`[]` for a clean
 round), then run from the PR's worktree, with the head pushed:
 
 ```bash
-python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --record findings.json [--final] [--inline]
+python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --record findings.json --engine <engine> [--final] [--inline]
 ```
 
+- `--engine` says what reviewed the round: `skill:<name>` or `prompt` (the default, so
+  always pass it when a skill ran). It shows on the PR, and a `prompt` round in a repo
+  that configures a skill adds "(configured skill `<name>` did not run)", so a fallback
+  is never hidden.
 - `--record` takes a file path (not stdin). Each finding has exactly the fields
   `severity`, `path`, `line`, `title`, `body` and `disposition`: `severity` is one of
   `blocking`, `should-fix`, `question`, `nit`, `follow-up`; `path`, `title` and
@@ -221,7 +277,7 @@ python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --r
   a fresh context. Both need `--record`.
 - It posts one PR comment: the hidden marker
   `{"reviewer", "head", "base", "round", "phase", "final", "findings", "open",
-  "fresh_context"}` (`open` = the `fix` findings) and a visible list of the first 30
+  "fresh_context", "engine"}` (`open` = the `fix` findings) and a visible list of the first 30
   findings with their dispositions. It mentions nobody, so it is not a review
   request.
 
@@ -267,7 +323,7 @@ whose head moved. What stops a fix loop that never converges is the
 `reviewer_state.py` reports the budget as `local_review`: `kind: "local"`, `phase`,
 `before_final` / `after_final` `{used, cap}`, `allowed` (an incremental round may
 run), `reviewed_head` (an incremental round is on the head), `head_final`
-(`{round, findings, open, fresh_context}` of the newest counted final round on the
+(`{round, findings, open, fresh_context, engine}` of the newest counted final round on the
 head, or `null`), `final_rounds` and `unverified_authors`. Its `verdict` is `pass`
 when `head_final.open` is 0, `findings` when it is above 0, and `none` with no final
 round on the head. There are no threads, so `open_findings` and
@@ -371,12 +427,31 @@ and 4e).
 ## Config
 
 ```json
-"harness": {"kind": "local", "display_name": "Harness reviewer", "notes": null}
+"harness": {
+  "kind": "local",
+  "display_name": "Harness reviewer",
+  "notes": null,
+  "review_skill": {
+    "name": "superpowers:requesting-code-review",
+    "install_url": "https://github.com/obra/superpowers"
+  },
+  "fallback_prompt": null
+}
 ```
 
-A local adapter takes only `kind`, `display_name` and `notes`; any reviewer-app key
-(`check_name`, `trigger_comment`, `bot_logins`, `local_review`, ...) on it is a
-config error naming the key. Set `notes` to a repo-owned file to give the reviewer
+A local adapter takes only these keys; any reviewer-app key (`check_name`,
+`trigger_comment`, `bot_logins`, `local_review`, ...) on it is a config error naming
+the key.
+
+- `review_skill` (optional): the skill a round uses when the agent's harness has it.
+  To use another one, change `name` (as your harness lists it) and `install_url` (an
+  `https://` link to its install instructions, or `null`); nothing else needs to
+  change. `null` reviews with the prompt every time.
+- `fallback_prompt` (optional): `null` uses the bundled review instructions ("The
+  reviewer prompt"). To use your own, name a file in the repo holding `{range}` and
+  `{issue}`; the ground rules and the output contract are still added after it.
+
+Set `notes` to a repo-owned file to give the reviewer
 repo-specific guidance: the agent reads it after these notes, and the reviewer
 prompt tells the subagent to read it too. The noise filters in
 `.github/review-guidelines.md` need no wiring: the prompt reads them.

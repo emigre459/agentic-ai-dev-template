@@ -255,3 +255,63 @@ def test_parse_of_an_empty_reply_is_a_failed_round(tmp_path: Path, capsys: Any) 
 def test_parse_of_a_missing_file_is_a_failed_round(tmp_path: Path, capsys: Any) -> None:
     result, code = _main(capsys, ["parse", str(tmp_path / "nope.txt")])
     assert code == 1 and "nope.txt" in result["detail"]
+
+
+# --- The agent-facing docs ------------------------------------------------------
+
+_SKILL_MD = _SCRIPTS.parent / "SKILL.md"
+
+
+def _section(path: Path, heading: str) -> str:
+    """Return one section's text, whitespace-flattened, up to the next same level."""
+    level = heading.split(" ", 1)[0]
+    text = path.read_text()
+    start = text.index(f"\n{heading}") + 1
+    end = text.find(f"\n{level} ", start)
+    section = text[start : end if end != -1 else len(text)].replace("\n> ", "\n")
+    return " ".join(section.split())
+
+
+def test_the_notes_give_the_engine_order_and_the_loud_warning() -> None:
+    section = _section(harness_review.HARNESS_MD, "## The review engine")
+    skill, prompt = section.index("**The skill**"), section.index("**The prompt**")
+    assert skill < prompt
+    for phrase in (
+        "harness_review.py plan",
+        "harness_review.py parse",
+        "never record a failed round",
+        "isn't installed in this harness",
+        "`install_url`",
+        "Never install it yourself",
+    ):
+        assert phrase in section, phrase
+
+
+def test_the_notes_document_the_engine_keys_and_flag() -> None:
+    config = _section(harness_review.HARNESS_MD, "## Config")
+    for phrase in (
+        "`review_skill`",
+        "`fallback_prompt`",
+        "https://github.com/obra/superpowers",
+        "{range}",
+        "{issue}",
+    ):
+        assert phrase in config, phrase
+    recording = _section(harness_review.HARNESS_MD, "## Recording a round")
+    assert "--engine" in recording and "did not run" in recording
+    assert "`skill:<name>`" in recording
+
+
+def test_the_notes_config_example_is_the_shipped_entry() -> None:
+    text = harness_review.HARNESS_MD.read_text()
+    example = text[text.index("\n## Config") :].split("```json\n", 1)[1]
+    shipped = json.loads((_ROOT / ".github" / "pr-reviewer.json").read_text())
+    entry = json.loads("{" + example.split("```", 1)[0] + "}")
+    assert entry == {"harness": shipped["reviewers"]["harness"]}
+
+
+def test_the_skill_runs_rounds_through_the_engines() -> None:
+    section = _section(_SKILL_MD, "### Harness review rounds")
+    assert "harness_review.py plan" in section and "harness_review.py parse" in section
+    assert "--engine" in section
+    assert "warn the user loudly in chat" in section
