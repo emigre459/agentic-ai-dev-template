@@ -711,6 +711,68 @@ def test_template_check_flags_an_entry_write_would_not_make(
     assert "beta" not in result.stdout
 
 
+@pytest.mark.parametrize("ref", ["test-build", None, "v0.1.0-rc1", "absent"])
+def test_template_check_flags_an_entry_off_the_locks_release(
+    tmp_path: Path, ref: str | None
+) -> None:
+    """Every entry shares one vX.Y.Z tag: only those are protected as releases.
+
+    Anyone with write access can push another tag, with any content.
+    """
+    repo = _make_template(tmp_path / "repo")
+    for tag in ("v0.1.0", "test-build", "v0.1.0-rc1"):
+        _git(repo, "tag", tag)
+    assert _node("write", "--root", repo, "--tag", "v0.1.0").returncode == 0
+    lock = _read_lock(repo)
+    lock["skills"]["beta"]["ref"] = ref
+    if ref == "absent":
+        del lock["skills"]["beta"]["ref"]
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY beta: ref is" in result.stdout
+    assert "alpha" not in result.stdout
+
+
+def test_template_check_flags_a_lock_pinned_to_a_non_release_tag(
+    tmp_path: Path,
+) -> None:
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "test-build")
+    assert _node("write", "--root", repo, "--tag", "test-build").returncode == 0
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY alpha: ref is" in result.stdout
+    assert "ENTRY beta: ref is" in result.stdout
+
+
+def test_template_check_flags_two_releases_in_one_lock(tmp_path: Path) -> None:
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "v0.1.0")
+    _git(repo, "tag", "v0.2.0")
+    assert _node("write", "--root", repo, "--tag", "v0.2.0").returncode == 0
+    lock = _read_lock(repo)
+    lock["skills"]["beta"]["ref"] = "v0.1.0"
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY beta: ref is" in result.stdout
+
+
+def test_template_check_flags_a_released_skill_left_out_of_the_lock(
+    tmp_path: Path,
+) -> None:
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "v0.1.0")
+    assert _node("write", "--root", repo, "--tag", "v0.1.0").returncode == 0
+    lock = _read_lock(repo)
+    del lock["skills"]["beta"]
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "UNLOCKED beta" in result.stdout
+
+
 def test_template_check_without_ref_compares_the_working_tree(tmp_path: Path) -> None:
     repo = _make_template(tmp_path / "repo")
     assert _node("write", "--root", repo).returncode == 0

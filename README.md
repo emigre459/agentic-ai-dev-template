@@ -407,7 +407,8 @@ editing the file can't widen them. The PR must:
 A push by anyone else, the Update branch button included, takes the PR out of the
 lane. Only a run on `main` can mint the bot's token (the `skills-update`
 environment), and the required `skills drift` check holds the lock's content: every
-entry must name this repo as its source and match the hash at its release tag. Never
+entry must name this repo as its source and match the hash at one `vX.Y.Z` release tag
+(or, in a lock with no tags at all, the skill files on the branch). Never
 list a person in `authors`.
 
 ### `.agents/skill-config/<skill>.md`: notes for one skill
@@ -733,8 +734,10 @@ template the check runs offline instead, against its own skills and its own lock
 `.github/template-skills-lock.json`.
 
 Here it also fails an entry that `make skills_lock` would not have written
-(`ENTRY <skill>`: another `source`, path or field), since `make init` copies each entry
-into a new repo, whose nightly update then follows its `source`.
+(`ENTRY <skill>`: another `source`, path or field, or a `ref` that isn't the lock's one
+`vX.Y.Z` release tag), and a released skill the lock leaves out (`UNLOCKED <skill>`).
+`make init` installs each entry in a new repo, whose nightly update then follows its
+`source`.
 
 Here it also runs `skills-lock.mjs lag`, which asks GitHub for the latest published
 release and compares it with the ref in the lock:
