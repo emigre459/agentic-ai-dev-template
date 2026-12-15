@@ -254,6 +254,64 @@ def test_no_active_reviewer_still_treats_adapter_checks_as_soft(
     assert result.returncode == 0, result.stderr
 
 
+def _local_config(tmp_path: Path, **entry: Any) -> Path:
+    """Write the shipped config with an active local adapter; ``entry`` merges in."""
+    config = json.loads(_CONFIG.read_text())
+    config["active"] = "harness"
+    config["reviewers"]["harness"] = {
+        "kind": "local",
+        "display_name": "Harness",
+        **entry,
+    }
+    path = tmp_path / "pr-reviewer.json"
+    path.write_text(json.dumps(config))
+    return path
+
+
+def test_check_names_skips_a_local_adapter() -> None:
+    config = {
+        "reviewers": {
+            "harness": {"kind": "local", "display_name": "Harness"},
+            "bot": {"check_name": "Bot Check"},
+        }
+    }
+    assert wait._check_names(config) == frozenset({"Bot Check"})
+
+
+def test_local_adapter_waits_on_ci_only(
+    harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local adapter has no bot: CI only, the bot-review path never consulted."""
+
+    def _never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("bot-review state must not be read for a local adapter")
+
+    monkeypatch.setattr(wait, "_read_reviewer_state", _never)
+    result = harness.run("--bot-window-sec", "600", config=_local_config(tmp_path))
+    assert result.returncode == 0, result.stderr
+    assert "Harness" in result.stderr
+    assert "local_review.py" in result.stderr
+    assert "not yet registered" not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_local_adapter_still_treats_adapter_checks_as_soft(
+    harness: Harness, tmp_path: Path
+) -> None:
+    harness.scenario["checks"] = [LINT_PASS, _pending("Cursor Bugbot")]
+    result = harness.run("--bot-window-sec", "0", config=_local_config(tmp_path))
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_malformed_local_adapter_still_fails_hard(
+    harness: Harness, tmp_path: Path
+) -> None:
+    result = harness.run(config=_local_config(tmp_path, bot_logins=["x"]))
+    assert result.returncode == 64
+    assert "bot_logins" in result.stderr
+    assert harness.calls == []
+
+
 def test_default_config_is_used_when_present(tmp_path: Path) -> None:
     (tmp_path / ".github").mkdir()
     config = json.loads(_CONFIG.read_text())

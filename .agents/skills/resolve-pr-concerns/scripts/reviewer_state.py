@@ -621,6 +621,9 @@ class ReviewerAdapter(NamedTuple):
     notes_file: str | None = None
     # Which GitHub records besides the reply comment show a review finished.
     completion_signals: CompletionSignals = NO_SIGNALS
+    # ``"pr"``: a bot that reviews the PR on GitHub. ``"local"``: a reviewer run
+    # in-session by the coding agent itself, so every bot field is empty.
+    kind: str = "pr"
 
 
 class RoundCaps(NamedTuple):
@@ -741,6 +744,67 @@ def _pattern_list(
     return compiled
 
 
+# The only keys a ``kind: "local"`` adapter may carry; the bot keys are rejected.
+LOCAL_ADAPTER_KEYS = frozenset({"kind", "display_name", "notes"})
+
+# Matches nothing: the placeholder for the bot-only patterns a local adapter lacks.
+_NEVER = re.compile(r"(?!x)x")
+
+
+def _load_local_adapter(
+    path: Path, key: str, raw: Mapping[str, Any], *, check_notes: bool = False
+) -> ReviewerAdapter:
+    """Build the adapter for a ``kind: "local"`` entry, rejecting any bot key."""
+    extra = sorted(set(raw) - LOCAL_ADAPTER_KEYS)
+    if extra:
+        raise ValueError(
+            f"{path}: reviewers.{key} is a local adapter, which takes only "
+            f"{sorted(LOCAL_ADAPTER_KEYS)}; remove {extra}."
+        )
+    display_name = raw.get("display_name")
+    if not isinstance(display_name, str) or not display_name:
+        raise ValueError(
+            f"{path}: reviewers.{key}.display_name must be a non-empty string."
+        )
+    notes = _load_notes(path, key, raw.get("notes"))
+    return ReviewerAdapter(
+        key=key,
+        display_name=display_name,
+        check_name="",
+        trigger_comment="",
+        bot_logins=frozenset(),
+        summary_marker=None,
+        clean_pattern=_NEVER,
+        findings_pattern=_NEVER,
+        reviewed_sha_patterns=(),
+        self_resolves_threads=False,
+        summary_in_issue_comments=False,
+        final_review_comment=None,
+        command_reply_marker=None,
+        final_review_done_pattern=None,
+        final_review_failed_pattern=None,
+        final_review_partial_pattern=None,
+        incremental_review_done_pattern=None,
+        incremental_review_no_changes_pattern=None,
+        incremental_review_failed_pattern=None,
+        incremental_review_partial_pattern=None,
+        unthreaded_finding_patterns=(),
+        rate_limited_pattern=None,
+        rate_limit_wait_pattern=None,
+        rate_limit_default_wait_minutes=None,
+        rate_limit_notice_marker=None,
+        local_preflight=None,
+        local_review=None,
+        notes=notes,
+        notes_file=(
+            _check_notes_file(path, key, notes)
+            if check_notes and notes is not None
+            else None
+        ),
+        kind="local",
+    )
+
+
 def load_reviewer(
     config_path: Path | None = None,
     key: str | None = None,
@@ -792,6 +856,14 @@ def load_reviewer(
     raw = reviewers[chosen]
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: reviewers.{chosen} must be an object.")
+    kind = raw.get("kind", "pr")
+    if kind == "local":
+        return _load_local_adapter(path, chosen, raw, check_notes=check_notes)
+    if kind != "pr":
+        raise ValueError(
+            f'{path}: reviewers.{chosen}.kind must be "pr" or "local", '
+            f"not {kind!r}."
+        )
 
     for field in _REQUIRED_STRINGS:
         if not isinstance(raw.get(field), str) or not raw[field]:
@@ -1942,7 +2014,11 @@ def local_review_state(
         return {"configured": False}
     ordered = sorted(comments, key=_created)
     first_final = _first_final_at(ordered, adapter)
-    records = local_review_records(ordered)
+    # Another reviewer's rounds (a harness round before a switch of "active") use
+    # the same marker; they are neither this reviewer's review nor its budget.
+    records = [
+        r for r in local_review_records(ordered) if r.get("reviewer") == adapter.key
+    ]
     before = sum(1 for r in records if first_final is None or r["at"] < first_final)
     after = len(records) - before
     phase = "after_final" if first_final is not None else "before_final"
@@ -1964,6 +2040,256 @@ def local_review_state(
         "allowed": current["used"] < current["cap"],
         "reviewed_head": bool(on_head),
         "head_findings": on_head[-1].get("findings") if on_head else None,
+    }
+
+
+#: The labels a harness reviewer's finding may carry (the ones #103 uses).
+SEVERITIES = ("blocking", "should-fix", "question", "nit", "follow-up")
+_WONT_FIX_RE = re.compile(r"^won't fix:\s*\S")
+_FOLLOW_UP_RE = re.compile(r"^follow-up:\s*#\d+\b")
+#: Answers whether a marker's author may count: ``writer``, ``not_writer``, or
+#: ``unverified`` (the lookup failed, so the marker fails closed).
+WriterCheck = Callable[[str], str]
+
+
+def ACCEPT_ALL(login: str) -> str:
+    """Return ``"writer"`` for everyone: the no-filter ``WriterCheck``."""
+    return "writer"
+
+
+def disposition_kind(text: str) -> str:
+    """Classify a finding's disposition.
+
+    Parameters
+    ----------
+    text : str
+        ``fix``, ``won't fix: <reason>`` or ``follow-up: #<issue>``.
+
+    Returns
+    -------
+    str
+        ``"fix"``, ``"wont_fix"`` or ``"follow_up"``.
+
+    Raises
+    ------
+    ValueError
+        For anything else, including a ``won't fix:`` with no reason or a
+        ``follow-up:`` that names no issue number.
+    """
+    if text == "fix":
+        return "fix"
+    if _WONT_FIX_RE.match(text):
+        return "wont_fix"
+    if _FOLLOW_UP_RE.match(text):
+        return "follow_up"
+    raise ValueError(
+        f"disposition {text!r} must be `fix`, `won't fix: <reason>` or "
+        "`follow-up: #<issue>`"
+    )
+
+
+def validate_findings(raw: Any) -> list[dict[str, Any]]:
+    """Validate a recorded round's findings (the fixed finding format).
+
+    Parameters
+    ----------
+    raw : Any
+        The parsed findings JSON: a list of objects.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        The findings, each with exactly ``LOCAL_FINDING_FIELDS`` plus
+        ``disposition``.
+
+    Raises
+    ------
+    TypeError
+        If ``raw`` is not a list or an item is not an object.
+    ValueError
+        Naming the item index and field that is wrong.
+    """
+    if not isinstance(raw, list):
+        raise TypeError("findings must be a JSON array")
+    fields = (*LOCAL_FINDING_FIELDS, "disposition")
+    findings = []
+    for index, item in enumerate(raw):
+        where = f"finding {index}"
+        if not isinstance(item, dict):
+            raise TypeError(f"{where} must be an object")
+        if set(item) != set(fields):
+            raise ValueError(
+                f"{where} must have exactly the fields {list(fields)}, got "
+                f"{sorted(item)}"
+            )
+        for field in ("path", "title", "body", "disposition"):
+            if not isinstance(item[field], str) or not item[field].strip():
+                raise ValueError(f"{where}.{field} must be a non-empty string")
+            if field != "body" and ("\n" in item[field] or "\r" in item[field]):
+                raise ValueError(f"{where}.{field} must be a single line")
+        if item["severity"] not in SEVERITIES:
+            raise ValueError(f"{where}.severity must be one of {list(SEVERITIES)}")
+        line = item["line"]
+        if line is not None and (
+            not isinstance(line, int) or isinstance(line, bool) or line < 1
+        ):
+            raise ValueError(f"{where}.line must be an integer >= 1 or null")
+        try:
+            disposition_kind(item["disposition"])
+        except ValueError as exc:
+            raise ValueError(f"{where}.disposition: {exc}") from exc
+        findings.append({field: item[field] for field in fields})
+    return findings
+
+
+def _well_formed_round(record: Mapping[str, Any]) -> bool:
+    """Whether a record's ``final``, ``findings`` and ``open`` can be trusted.
+
+    A malformed record is not a round (the gate then fails closed with "no final
+    round"): ``final`` must be a bool, ``findings`` and ``open`` non-negative ints
+    (a bool is not one), and ``open`` can't exceed ``findings``.
+    """
+    counts = [record.get("findings"), record.get("open")]
+    return (
+        isinstance(record.get("final"), bool)
+        and all(type(n) is int and n >= 0 for n in counts)
+        and counts[1] <= counts[0]
+    )
+
+
+def agent_round_records(
+    comments: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    writer_check: WriterCheck,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Return the rounds an agent recorded that count, and who couldn't be verified.
+
+    A record counts when its marker parses, names this adapter, is well formed
+    (``_well_formed_round``), and its comment's author is a writer per ``writer_check`` (looked up once per login).
+
+    Parameters
+    ----------
+    comments : Iterable[Mapping[str, Any]]
+        PR issue comments.
+    adapter : ReviewerAdapter
+        The local adapter.
+    writer_check : WriterCheck
+        Whether a login may record rounds.
+
+    Returns
+    -------
+    tuple[list[dict[str, Any]], list[str]]
+        Counted records oldest first (each with ``at`` and ``author``), and the
+        sorted logins whose lookup came back ``"unverified"``.
+    """
+    verdicts: dict[str, str] = {}
+    counted, unverified = [], set()
+    for comment in sorted(comments, key=_created):
+        match = _LOCAL_RECORD_RE.search(comment.get("body") or "")
+        if not match:
+            continue
+        try:
+            record = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            continue
+        if not (
+            isinstance(record, dict)
+            and isinstance(record.get("head"), str)
+            and record.get("reviewer") == adapter.key
+            and _well_formed_round(record)
+        ):
+            continue
+        login = str((comment.get("user") or {}).get("login") or "")
+        if login not in verdicts:
+            verdicts[login] = writer_check(login)
+        if verdicts[login] == "writer":
+            counted.append(dict(record, at=_created(comment), author=login))
+        elif verdicts[login] == "unverified":
+            unverified.add(login)
+    return counted, sorted(unverified)
+
+
+def agent_review_state(
+    comments: Iterable[Mapping[str, Any]],
+    adapter: ReviewerAdapter,
+    caps: RoundCaps,
+    head_sha: str,
+    *,
+    reviews: Iterable[Mapping[str, Any]],
+    writer_check: WriterCheck = ACCEPT_ALL,
+) -> dict[str, Any]:
+    """Budget a local adapter's agent-run rounds from their counted records.
+
+    The phase is ``after_final`` once a counted final round exists. Only
+    incremental rounds are counted against the caps, before and after that first
+    final round; a final round is never refused (the gate is head-bound, so a cap
+    could strand a PR whose head moved). Each human ``CHANGES_REQUESTED`` review
+    after the first final round adds ``local_per_change_request`` incremental
+    rounds to the after-final cap.
+
+    Parameters
+    ----------
+    comments : Iterable[Mapping[str, Any]]
+        PR issue comments.
+    adapter : ReviewerAdapter
+        The local adapter.
+    caps : RoundCaps
+        Round caps.
+    head_sha : str
+        The PR's current head.
+    reviews : Iterable[Mapping[str, Any]]
+        PR reviews as returned by the GitHub REST API.
+    writer_check : WriterCheck
+        Whether a marker's author may count; defaults to everyone.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``configured``, ``kind``, ``phase``, ``before_final`` ``{used, cap}``,
+        ``after_final`` ``{used, cap, from_change_requests}``, ``allowed`` (an
+        incremental round may run), ``reviewed_head`` (an incremental round is on
+        the head), ``head_final`` (``{round, findings, open, fresh_context}`` of
+        the newest counted final round on the head, else ``None``),
+        ``final_rounds`` (how many counted final rounds exist) and
+        ``unverified_authors``.
+    """
+    records, unverified = agent_round_records(comments, adapter, writer_check)
+    finals = [r for r in records if r.get("final") is True]
+    first_final = finals[0]["at"] if finals else None
+    incremental = [r for r in records if r.get("final") is not True]
+    before = sum(1 for r in incremental if first_final is None or r["at"] < first_final)
+    phase = "after_final" if first_final is not None else "before_final"
+    requests = change_requests_after(reviews, first_final, adapter)
+    budget = {
+        "before_final": {"used": before, "cap": caps.local_before_final},
+        "after_final": {
+            "used": len(incremental) - before,
+            "cap": caps.local_after_final + requests * caps.local_per_change_request,
+            "from_change_requests": requests,
+        },
+    }
+    current = budget[phase]
+    head_finals = [r for r in finals if r["head"] == head_sha]
+    newest = head_finals[-1] if head_finals else None
+    return {
+        "configured": True,
+        "kind": "local",
+        "phase": phase,
+        **budget,
+        "allowed": current["used"] < current["cap"],
+        "reviewed_head": any(r["head"] == head_sha for r in incremental),
+        "head_final": (
+            {
+                "round": newest.get("round"),
+                "findings": newest.get("findings"),
+                "open": newest.get("open"),
+                "fresh_context": newest.get("fresh_context"),
+            }
+            if newest
+            else None
+        ),
+        "final_rounds": len(finals),
+        "unverified_authors": unverified,
     }
 
 
@@ -3421,6 +3747,95 @@ def _graphql_pages(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
+def collect_local_state(
+    repo: str,
+    pr: int,
+    adapter: ReviewerAdapter,
+    caps: RoundCaps = DEFAULT_ROUND_CAPS,
+    *,
+    gh: Callable[[Sequence[str]], Any] = _gh_json,
+    writer_check: WriterCheck = ACCEPT_ALL,
+) -> dict[str, Any]:
+    """Return the reviewer state for a local adapter without any GraphQL.
+
+    The verdict comes from the newest counted final round on the PR's head
+    (``agent_review_state``'s ``head_final``): ``pass`` when it left nothing open,
+    ``findings`` when it left some, ``none`` without one. A local adapter has no
+    threads, triggers or rate limit, so those keys hold their empty values.
+
+    Parameters
+    ----------
+    repo : str
+        Repository as ``owner/name``.
+    pr : int
+        Pull request number.
+    adapter : ReviewerAdapter
+        The local adapter.
+    caps : RoundCaps
+        Round caps for the local rounds.
+    gh : Callable[[Sequence[str]], Any]
+        Runs ``gh`` and returns its parsed JSON.
+    writer_check : WriterCheck
+        Whether a marker's author may count; defaults to everyone.
+
+    Returns
+    -------
+    dict[str, Any]
+        The reviewer state, in the shape ``collect_state`` returns.
+    """
+    pull = gh(
+        [
+            "pr",
+            "view",
+            str(pr),
+            "--repo",
+            repo,
+            "--json",
+            "headRefOid,baseRefName,mergeStateStatus",
+        ]
+    )
+    comments = gh(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate"]) or []
+    reviews = gh(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"]) or []
+    head_sha = pull["headRefOid"]
+    local = agent_review_state(
+        comments, adapter, caps, head_sha, reviews=reviews, writer_check=writer_check
+    )
+    head_final = local["head_final"]
+    if head_final is None:
+        verdict = "none"
+    else:
+        verdict = "findings" if head_final["open"] > 0 else "pass"
+    return {
+        "head_sha": head_sha,
+        "merge_state_status": pull["mergeStateStatus"],
+        "base_ref": pull.get("baseRefName"),
+        "reviewer": adapter.key,
+        "reviewer_name": adapter.display_name,
+        "check_name": "",
+        "notes": adapter.notes_file,
+        "trigger_comment": "",
+        "verdict": verdict,
+        "open_findings": [],
+        "unthreaded_findings": [],
+        "unindexed_threads": 0,
+        "unresolved_thread_total": 0,
+        "needs_trigger": False,
+        "review_running": False,
+        "final_review_comment": None,
+        "final_review_outcome": "not_requested" if head_final is None else "finished",
+        "needs_final_review": head_final is None,
+        "rate_limit": {
+            "refused": False,
+            "request": None,
+            "replied_at": None,
+            "retry_after": None,
+            "wait_source": None,
+        },
+        "local_review": local,
+        "round_budget": None,
+    }
+
+
 def collect_state(
     repo: str,
     pr: int,
@@ -3446,6 +3861,9 @@ def collect_state(
     dict[str, Any]
         The reviewer state agents and ``review_gate.py`` act on.
     """
+    if adapter.kind == "local":
+        # Passed at call time so the module's ``_gh_json`` is what runs.
+        return collect_local_state(repo, pr, adapter, caps, gh=_gh_json)
     owner, name = repo.split("/", 1)
     graph = _gh_json(
         [

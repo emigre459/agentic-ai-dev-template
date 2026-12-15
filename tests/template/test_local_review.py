@@ -88,7 +88,7 @@ def _config(**entry: Any) -> dict[str, Any]:
     config = json.loads(reviewer_state.DEFAULT_CONFIG_PATH.read_text())
     base = config["reviewers"]["coderabbit"]
     base.update(entry)
-    return {"active": "x", "reviewers": {"x": base}}
+    return {"active": "coderabbit", "reviewers": {"coderabbit": base}}
 
 
 def _write(tmp_path: Path, config: dict[str, Any]) -> Path:
@@ -135,7 +135,7 @@ def test_the_loader_reads_a_local_review_block(tmp_path: Path) -> None:
 
 def test_local_review_must_be_present(tmp_path: Path) -> None:
     config = _config(local_preflight=None)
-    del config["reviewers"]["x"]["local_review"]
+    del config["reviewers"]["coderabbit"]["local_review"]
     with pytest.raises(ValueError, match="local_review"):
         reviewer_state.load_reviewer(_write(tmp_path, config))
 
@@ -262,11 +262,17 @@ def _comment(body: str, at: str, login: str = "a-developer") -> dict[str, Any]:
     return {"body": body, "created_at": at, "updated_at": at, "user": {"login": login}}
 
 
-def _record(head: str, at: str, round_: int = 1, findings: int = 0) -> dict[str, Any]:
+def _record(
+    head: str,
+    at: str,
+    round_: int = 1,
+    findings: int = 0,
+    reviewer: str = "coderabbit",
+) -> dict[str, Any]:
     return _comment(
         reviewer_state.local_review_marker(
             {
-                "reviewer": "x",
+                "reviewer": reviewer,
                 "head": head,
                 "base": BASE,
                 "round": round_,
@@ -365,6 +371,19 @@ def test_a_recorded_head_needs_no_second_local_review() -> None:
     state = _state([_record(HEAD, "2026-10-13T01:00:00Z", findings=3)])
     assert state["reviewed_head"] is True
     assert state["head_findings"] == 3
+
+
+def test_another_reviewers_records_are_not_this_reviewers_rounds() -> None:
+    """A harness round on the head neither reviews it nor spends this budget."""
+    state = _state(
+        [
+            _record(OLD, "2026-10-13T01:00:00Z", reviewer="harness"),
+            _record(HEAD, "2026-10-13T02:00:00Z", 2, findings=3, reviewer="harness"),
+        ]
+    )
+    assert state["reviewed_head"] is False
+    assert state["before_final"] == {"used": 0, "cap": 2}
+    assert state["allowed"] is True
 
 
 def test_a_reviewer_without_a_local_review_reports_none() -> None:
