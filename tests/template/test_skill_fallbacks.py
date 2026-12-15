@@ -24,7 +24,10 @@ _FORBIDDEN_RULE_READS: tuple[tuple[str, str], ...] = (
     ("build-from-issue/SKILL.md", "wait_for_pr_checks.py"),
     ("build-from-issue/references/stacked-prs.md", "references/reviewers/"),
     ("build-from-issue/references/stacked-prs.md", "own `references/stacked-prs.md`"),
-    ("build-from-issue/references/stacked-prs.md", "its own\n`references/stacked-prs.md`"),
+    (
+        "build-from-issue/references/stacked-prs.md",
+        "its own\n`references/stacked-prs.md`",
+    ),
     ("write-teaching-notebook/SKILL.md", "Read that skill"),
     ("explain-diff-merge-review/SKILL.md", "../explain-diff/"),
     ("explain-diff-merge-review/scripts/render.py", ".agents/skills/explain-diff"),
