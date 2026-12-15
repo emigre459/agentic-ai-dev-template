@@ -207,7 +207,8 @@ The keys of `cli`:
 
 - `command` (required): the program and its arguments, as a list. No shell runs it.
 - `timeout_seconds` (default 900): after this the CLI and everything it started are
-  stopped, and the round is `failed`.
+  stopped, and the round is `failed`. Stopping `run-cli` itself stops them too, except
+  with `SIGKILL`, which no program can catch: then look for a CLI still running.
 - `skill` (default `false`): a CLI gets the prompt. Set it to `true` only if the CLI
   can run the configured `review_skill`. For Claude Code that also means loading your
   own plugins, and with them your own permission rules, so it is only as read-only as

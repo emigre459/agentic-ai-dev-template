@@ -199,7 +199,8 @@ Stdlib-only, prints one JSON object, exits with its status. Subcommands:
   installed in the agent's harness: the agent decides that step.
 - `run-cli --range A..B --issue <n|none>`: runs the configured CLI with the CLI
   request on stdin (the prompt, or the skill brief when `cli.skill` is true), under
-  the timeout, then parses as below. With no `cli` set: status `no_cli` (exit 0), and
+  the timeout, then parses as below. A timeout, or a SIGTERM or SIGHUP to `run-cli`,
+  ends the CLI and its children. With no `cli` set: status `no_cli` (exit 0), and
   the agent moves on to the skill / prompt.
 - `parse <raw-output-file>`: the one conversion, used for a subagent's raw reply
   (skill or prompt engine) and internally by `run-cli`.

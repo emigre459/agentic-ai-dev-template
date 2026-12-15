@@ -35,7 +35,7 @@ import re
 import signal
 import subprocess  # nosec B404 -- fixed git argv or the developer's own CLI, no shell
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -100,13 +100,35 @@ class CliSpec(NamedTuple):
     skill: bool = False
 
 
-def _run(argv: Sequence[str], text: str, timeout: float) -> tuple[int, str, str]:
-    """Run the developer's CLI in its own process group, which a timeout ends whole.
+@contextlib.contextmanager
+def _stop_signals_raise() -> Iterator[None]:
+    """Make SIGTERM and SIGHUP raise ``SystemExit``, so that cleanup runs.
 
-    A CLI's launcher may start the real program as a child: killing only the launcher
-    would leave that child reviewing, on the developer's subscription.
+    By default they end Python at once. One the caller ignores (``nohup``) stays so.
     """
-    with subprocess.Popen(  # nosec B603 -- argv from the developer's own file
+
+    def stop(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    caught = [sig for sig, handler in before.items() if handler != signal.SIG_IGN]
+    try:
+        for sig in caught:
+            signal.signal(sig, stop)
+        yield
+    finally:
+        for sig in caught:
+            signal.signal(sig, before[sig])
+
+
+def _run(argv: Sequence[str], text: str, timeout: float) -> tuple[int, str, str]:
+    """Run the developer's CLI in its own process group, and end it on any exit.
+
+    A timeout, or a signal that stops this script, ends the whole group: a harness's
+    own limit may come first, and a CLI's launcher may start the real program as a
+    child. Whatever is left would keep reviewing, on the developer's subscription.
+    """
+    with _stop_signals_raise(), subprocess.Popen(  # nosec B603 -- own argv
         list(argv),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

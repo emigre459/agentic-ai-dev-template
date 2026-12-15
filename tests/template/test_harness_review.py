@@ -575,6 +575,15 @@ def test_run_cli_gives_a_real_process_the_request(tmp_path: Path, capsys: Any) -
     assert result["findings"][0]["body"] == planned["requests"]["cli"]
 
 
+def _assert_ended(reader: int, child: int) -> None:
+    """Check that the fake CLI's child, which holds the fifo open, is gone."""
+    ended, _, _ = select.select([reader], [], [], 10)
+    if not ended:
+        os.kill(child, signal.SIGKILL)
+    os.close(reader)
+    assert ended, "the CLI's child is still running"
+
+
 def test_a_timeout_ends_the_clis_children_too(tmp_path: Path, capsys: Any) -> None:
     """A launcher's child would keep reviewing, on the developer's subscription."""
     config, fifo = _config(tmp_path), tmp_path / "fifo"
@@ -583,12 +592,28 @@ def test_a_timeout_ends_the_clis_children_too(tmp_path: Path, capsys: Any) -> No
     _local(config, _fake_cli("hang", str(fifo), timeout_seconds=2))
     result, code = _main(capsys, _run_args(config), gh=_gh, git=_git())
     assert code == 1 and "timed out after 2s" in result["detail"]
-    child = int(os.read(reader, 32))
-    ended, _, _ = select.select([reader], [], [], 10)
-    if not ended:
-        os.kill(child, signal.SIGKILL)
-    os.close(reader)
-    assert ended, "the CLI's child is still running"
+    _assert_ended(reader, int(os.read(reader, 32)))
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_a_stopped_run_cli_ends_the_cli(
+    two_commits: Path, tmp_path: Path, signum: signal.Signals
+) -> None:
+    """A harness stops a command that runs too long, often before our own timeout."""
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    _local(two_commits, _fake_cli("hang", str(fifo)))
+    args = ["run-cli", "--repo", "o/r", "--range", "HEAD~1..HEAD", "--issue", "none"]
+    script = str(_SCRIPTS / "harness_review.py")
+    with subprocess.Popen(
+        [sys.executable, script, *args, "--config", str(two_commits)],
+        stdout=subprocess.DEVNULL,
+    ) as wrapper:
+        reader = os.open(fifo, os.O_RDONLY)  # waits for the CLI to start
+        child = int(os.read(reader, 32))
+        wrapper.send_signal(signum)
+        _assert_ended(reader, child)
+    assert wrapper.returncode == 128 + signum
 
 
 def test_run_cli_without_a_cli_says_so(tmp_path: Path, capsys: Any) -> None:
