@@ -208,7 +208,8 @@ def _prior(
     at: str | None = None,
     login: str = "dev",
 ) -> dict[str, Any]:
-    when = at or f"2026-01-01T00:{next(_n) // 60:02d}:{next(_n) % 60:02d}Z"
+    tick = next(_n)
+    when = at or f"2026-01-01T{tick // 3600:02d}:{tick // 60 % 60:02d}:{tick % 60:02d}Z"
     record = {
         "reviewer": "h",
         "head": head,
@@ -277,6 +278,9 @@ def test_a_file_level_finding_renders(tmp_path: Path) -> None:
         {"disposition": "follow-up: soon"},
         {"line": 0},
         {"extra": 1},
+        {"title": "two\nlines"},
+        {"path": "a\rb.py"},
+        {"disposition": "won't fix: a\nb"},
     ],
 )
 def test_a_malformed_finding_is_a_usage_error(
@@ -436,3 +440,55 @@ def test_a_marker_from_a_non_writer_does_not_count(tmp_path: Path) -> None:
         "o/r", 7, _adapter(tmp_path), RoundCaps(), deps, "[]", final=False, inline=False
     )
     assert code == 0 and result["status"] == "reviewed"
+
+
+def test_a_multiline_body_is_allowed(tmp_path: Path) -> None:
+    fake = _Fake()
+    _, code = _rec(tmp_path, fake, [dict(_FIX, body="a\nb")], final=True)
+    assert code == 0
+
+
+@pytest.mark.parametrize("root", [{}, "x", [1]])
+def test_a_non_array_findings_root_is_invalid(tmp_path: Path, root: Any) -> None:
+    fake = _Fake()
+    result, code = _rec(tmp_path, fake, root, final=True)
+    assert code == 64 and result["status"] == "invalid_findings"
+    assert fake.posted == []
+
+
+def test_a_follow_up_disposition_counts_as_answered(tmp_path: Path) -> None:
+    fake = _Fake()
+    follow = dict(_FIX, disposition="follow-up: #12")
+    _, code = _rec(tmp_path, fake, [follow], final=True)
+    rec = marker_of(fake.posted[0])
+    assert code == 0 and rec["findings"] == 1 and rec["open"] == 0
+    assert "— follow-up: #12" in fake.posted[0]
+
+
+def test_record_on_a_pr_adapter_directly_is_a_usage_error() -> None:
+    fake = _Fake()
+    _, code = local_review.record(
+        "o/r",
+        7,
+        reviewer_state.load_reviewer(key="coderabbit"),
+        RoundCaps(),
+        fake.deps(),
+        "[]",
+        final=True,
+        inline=False,
+    )
+    assert code == 64 and fake.posted == []
+
+
+def test_an_unverified_author_is_excluded_and_listed(tmp_path: Path) -> None:
+    comments = [_prior(final=True, login="flaky")]
+    state = reviewer_state.agent_review_state(
+        comments,
+        _adapter(tmp_path),
+        RoundCaps(),
+        HEAD,
+        reviews=[],
+        writer_check=lambda login: "unverified",
+    )
+    assert state["head_final"] is None and state["final_rounds"] == 0
+    assert state["unverified_authors"] == ["flaky"]

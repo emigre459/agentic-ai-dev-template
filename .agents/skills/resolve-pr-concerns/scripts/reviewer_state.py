@@ -2048,7 +2048,7 @@ _FOLLOW_UP_RE = re.compile(r"^follow-up:\s*#\d+\b")
 WriterCheck = Callable[[str], str]
 
 
-def ACCEPT_ALL(login: str) -> str:  # noqa: N802 -- a constant-like default
+def ACCEPT_ALL(login: str) -> str:
     """Return ``"writer"`` for everyone: the no-filter ``WriterCheck``."""
     return "writer"
 
@@ -2100,17 +2100,19 @@ def validate_findings(raw: Any) -> list[dict[str, Any]]:
 
     Raises
     ------
+    TypeError
+        If ``raw`` is not a list or an item is not an object.
     ValueError
         Naming the item index and field that is wrong.
     """
     if not isinstance(raw, list):
-        raise ValueError("findings must be a JSON array")
+        raise TypeError("findings must be a JSON array")
     fields = (*LOCAL_FINDING_FIELDS, "disposition")
     findings = []
     for index, item in enumerate(raw):
         where = f"finding {index}"
         if not isinstance(item, dict):
-            raise ValueError(f"{where} must be an object")
+            raise TypeError(f"{where} must be an object")
         if set(item) != set(fields):
             raise ValueError(
                 f"{where} must have exactly the fields {list(fields)}, got "
@@ -2119,6 +2121,8 @@ def validate_findings(raw: Any) -> list[dict[str, Any]]:
         for field in ("path", "title", "body", "disposition"):
             if not isinstance(item[field], str) or not item[field].strip():
                 raise ValueError(f"{where}.{field} must be a non-empty string")
+            if field != "body" and ("\n" in item[field] or "\r" in item[field]):
+                raise ValueError(f"{where}.{field} must be a single line")
         if item["severity"] not in SEVERITIES:
             raise ValueError(f"{where}.severity must be one of {list(SEVERITIES)}")
         line = item["line"]

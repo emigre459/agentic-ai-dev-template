@@ -342,7 +342,24 @@ def _record_body(
 def _result(
     adapter: ReviewerAdapter, status: str, detail: str, **extra: Any
 ) -> tuple[dict[str, Any], int]:
-    """Shape one result: the reviewer, its status and detail, and its exit code."""
+    """Shape one result.
+
+    Parameters
+    ----------
+    adapter : ReviewerAdapter
+        The reviewer the result is for.
+    status : str
+        One of ``EXIT_CODES``.
+    detail : str
+        What happened, for the user.
+    **extra : Any
+        Status-specific fields.
+
+    Returns
+    -------
+    tuple[dict[str, Any], int]
+        The JSON result and its exit code.
+    """
     return {
         "reviewer": adapter.key,
         "status": status,
@@ -387,6 +404,24 @@ def _confirmed_head(deps: Deps, repo: str, pr: int) -> tuple[str, str, str]:
 def _mismatch(
     adapter: ReviewerAdapter, pr: int, head: str, local: str
 ) -> tuple[dict[str, Any], int]:
+    """Return the ``head_mismatch`` result for a local HEAD that isn't the PR head.
+
+    Parameters
+    ----------
+    adapter : ReviewerAdapter
+        The reviewer the result is for.
+    pr : int
+        Pull request number.
+    head : str
+        The PR's head sha.
+    local : str
+        The local HEAD sha.
+
+    Returns
+    -------
+    tuple[dict[str, Any], int]
+        The JSON result and its exit code.
+    """
     return _result(
         adapter,
         "head_mismatch",
@@ -406,23 +441,27 @@ def _agent_record_body(
     how = "" if record["fresh_context"] else ", run inline (not a fresh context)"
     lines = [
         local_review_marker(record),
-        f"**{adapter.display_name}**, {kind} round {record['round']}{how}, of "
-        f"`{sha7}` against `{base7}`: {len(findings)} finding(s), "
-        f"{record['open']} unanswered.",
+        (
+            f"**{adapter.display_name}**, {kind} round {record['round']}{how}, of "
+            f"`{sha7}` against `{base7}`: {len(findings)} finding(s), "
+            f"{record['open']} unanswered."
+        ),
         "",
     ]
     for finding in findings[:_MAX_LISTED]:
         where = finding["path"] + (f":{finding['line']}" if finding["line"] else "")
         lines.append(
-            f"- **{finding['severity']}** `{where}` {finding['title']} -- "
+            f"- **{finding['severity']}** `{where}` {finding['title']} — "
             f"{finding['disposition']}"
         )
     if len(findings) > _MAX_LISTED:
         lines.append(f"- …and {len(findings) - _MAX_LISTED} more")
     lines += [
         "",
-        "<sub>Recorded by `local_review.py --record`: the agent ran this review "
-        "itself. Not a review request.</sub>",
+        (
+            "<sub>Recorded by `local_review.py --record`: the agent ran this review "
+            "itself. Not a review request.</sub>"
+        ),
     ]
     return "\n".join(lines)
 
@@ -473,6 +512,12 @@ def record(
     tuple[dict[str, Any], int]
         The JSON result and its exit code.
     """
+    if adapter.kind != "local":
+        return _result(
+            adapter,
+            "invalid_findings",
+            f"--record is for a local adapter; {adapter.key} is a PR reviewer",
+        )
     try:
         head, base_ref, local = _confirmed_head(deps, repo, pr)
         if local != head:
@@ -488,7 +533,7 @@ def record(
         )
     try:
         findings = validate_findings(json.loads(findings_text))
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
         return _result(adapter, "invalid_findings", f"findings are malformed: {exc}")
     state = agent_review_state(
         comments or [],
@@ -592,39 +637,17 @@ def review(
     """
     spec = adapter.local_review
 
-    def done(status: str, detail: str, **extra: Any) -> tuple[dict[str, Any], int]:
-        """Shape one result.
-
-        Parameters
-        ----------
-        status : str
-            One of ``EXIT_CODES``.
-        detail : str
-            What happened, for the user.
-        **extra : Any
-            Status-specific fields.
-
-        Returns
-        -------
-        tuple[dict[str, Any], int]
-            The JSON result and its exit code.
-        """
-        return {
-            "reviewer": adapter.key,
-            "status": status,
-            "detail": detail,
-            **extra,
-        }, EXIT_CODES[status]
-
     if adapter.kind == "local":
-        return done(
+        return _result(
+            adapter,
             "record_required",
             f"{adapter.display_name} runs no command: run the review yourself and "
             "record it with `--record findings.json` (see "
             "references/reviewers/harness.md)",
         )
     if spec is None:
-        return done(
+        return _result(
+            adapter,
             "not_configured",
             f"{adapter.display_name} has no local review: use PR review rounds",
         )
@@ -636,7 +659,8 @@ def review(
         # A human's change request after the final review buys more local rounds.
         reviews = deps.gh(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"])
     except subprocess.CalledProcessError as exc:
-        return done(
+        return _result(
+            adapter,
             "failed",
             f"could not read PR #{pr}'s head: `{' '.join(map(str, exc.cmd[:3]))}` "
             f"failed: {_stderr(exc)}",
@@ -645,7 +669,8 @@ def review(
         comments or [], adapter, caps, head, reviews=reviews or []
     )
     if state["reviewed_head"]:
-        return done(
+        return _result(
+            adapter,
             "already_reviewed",
             f"{head[:7]} already has a local review: push new commits first",
             head=head,
@@ -654,7 +679,8 @@ def review(
     phase = state["phase"]
     used, cap = state[phase]["used"], state[phase]["cap"]
     if not state["allowed"]:
-        return done(
+        return _result(
+            adapter,
             "budget_spent",
             f"all {cap} local round(s) {phase.replace('_', ' ')} are used",
             phase=phase,
@@ -664,7 +690,8 @@ def review(
     allowance = deps.preflight(adapter)
     remaining_before = allowance.get("remaining")
     if allowance["status"] == "exhausted":
-        return done(
+        return _result(
+            adapter,
             "exhausted",
             allowance["detail"],
             recheck_after_seconds=allowance["recheck_after_seconds"],
@@ -674,7 +701,8 @@ def review(
         deps.git(["fetch", "--quiet", "origin", base_ref])
         base = deps.git(["merge-base", "HEAD", f"origin/{base_ref}"])
     except subprocess.CalledProcessError as exc:
-        return done(
+        return _result(
+            adapter,
             "failed",
             f"could not find the merge base with origin/{base_ref}: {_stderr(exc)}",
         )
@@ -683,13 +711,15 @@ def review(
     try:
         code, stdout, stderr = deps.run(argv, float(spec.timeout_seconds))
     except FileNotFoundError:
-        return done(
+        return _result(
+            adapter,
             "failed",
             f"`{argv[0]}` is not installed",
             remedy=remedies.get("not_installed"),
         )
     except subprocess.TimeoutExpired:
-        return done(
+        return _result(
+            adapter,
             "failed",
             f"`{' '.join(argv)}` timed out after {spec.timeout_seconds}s",
             remedy=remedies.get("failed"),
@@ -701,7 +731,8 @@ def review(
     if code != 0 or not completed:
         if _start_failed_for_capacity(adapter, stdout + stderr, after_check):
             recheck = _recheck_after(adapter, after_check)
-            return done(
+            return _result(
+                adapter,
                 "exhausted",
                 f"`{' '.join(argv)}` failed to start with {remaining_before} "
                 f"review(s) left before and {remaining_after} after: the allowance "
@@ -710,7 +741,8 @@ def review(
                 remaining_before=remaining_before,
                 remaining_after=remaining_after,
             )
-        return done(
+        return _result(
+            adapter,
             "failed",
             f"`{' '.join(argv)}` exited {code} without completing: "
             f"{stderr.strip()[-500:]}",
@@ -734,7 +766,8 @@ def review(
     except subprocess.CalledProcessError as exc:
         # The review ran and spent its allowance, so hand back its findings and the
         # record: re-running would review the same head again.
-        return done(
+        return _result(
+            adapter,
             "failed",
             f"the round ran but recording it on PR #{pr} failed: {_stderr(exc)}; "
             "post `record_body` as a PR comment once the PR is reachable, don't "
@@ -744,7 +777,8 @@ def review(
             remaining_before=remaining_before,
             remaining_after=remaining_after,
         )
-    return done(
+    return _result(
+        adapter,
         "reviewed",
         f"round {used + 1} of {cap} {phase.replace('_', ' ')}: "
         f"{len(findings)} finding(s)",
