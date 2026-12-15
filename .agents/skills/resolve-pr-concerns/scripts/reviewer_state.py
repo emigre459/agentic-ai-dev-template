@@ -621,6 +621,9 @@ class ReviewerAdapter(NamedTuple):
     notes_file: str | None = None
     # Which GitHub records besides the reply comment show a review finished.
     completion_signals: CompletionSignals = NO_SIGNALS
+    # ``"pr"``: a bot that reviews the PR on GitHub. ``"local"``: a reviewer run
+    # in-session by the coding agent itself, so every bot field is empty.
+    kind: str = "pr"
 
 
 class RoundCaps(NamedTuple):
@@ -741,6 +744,67 @@ def _pattern_list(
     return compiled
 
 
+# The only keys a ``kind: "local"`` adapter may carry; the bot keys are rejected.
+LOCAL_ADAPTER_KEYS = frozenset({"kind", "display_name", "notes"})
+
+# Matches nothing: the placeholder for the bot-only patterns a local adapter lacks.
+_NEVER = re.compile(r"(?!x)x")
+
+
+def _load_local_adapter(
+    path: Path, key: str, raw: Mapping[str, Any], *, check_notes: bool = False
+) -> ReviewerAdapter:
+    """Build the adapter for a ``kind: "local"`` entry, rejecting any bot key."""
+    extra = sorted(set(raw) - LOCAL_ADAPTER_KEYS)
+    if extra:
+        raise ValueError(
+            f"{path}: reviewers.{key} is a local adapter, which takes only "
+            f"{sorted(LOCAL_ADAPTER_KEYS)}; remove {extra}."
+        )
+    display_name = raw.get("display_name")
+    if not isinstance(display_name, str) or not display_name:
+        raise ValueError(
+            f"{path}: reviewers.{key}.display_name must be a non-empty string."
+        )
+    notes = _load_notes(path, key, raw.get("notes"))
+    return ReviewerAdapter(
+        key=key,
+        display_name=display_name,
+        check_name="",
+        trigger_comment="",
+        bot_logins=frozenset(),
+        summary_marker=None,
+        clean_pattern=_NEVER,
+        findings_pattern=_NEVER,
+        reviewed_sha_patterns=(),
+        self_resolves_threads=False,
+        summary_in_issue_comments=False,
+        final_review_comment=None,
+        command_reply_marker=None,
+        final_review_done_pattern=None,
+        final_review_failed_pattern=None,
+        final_review_partial_pattern=None,
+        incremental_review_done_pattern=None,
+        incremental_review_no_changes_pattern=None,
+        incremental_review_failed_pattern=None,
+        incremental_review_partial_pattern=None,
+        unthreaded_finding_patterns=(),
+        rate_limited_pattern=None,
+        rate_limit_wait_pattern=None,
+        rate_limit_default_wait_minutes=None,
+        rate_limit_notice_marker=None,
+        local_preflight=None,
+        local_review=None,
+        notes=notes,
+        notes_file=(
+            _check_notes_file(path, key, notes)
+            if check_notes and notes is not None
+            else None
+        ),
+        kind="local",
+    )
+
+
 def load_reviewer(
     config_path: Path | None = None,
     key: str | None = None,
@@ -792,6 +856,14 @@ def load_reviewer(
     raw = reviewers[chosen]
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: reviewers.{chosen} must be an object.")
+    kind = raw.get("kind", "pr")
+    if kind == "local":
+        return _load_local_adapter(path, chosen, raw, check_notes=check_notes)
+    if kind != "pr":
+        raise ValueError(
+            f'{path}: reviewers.{chosen}.kind must be "pr" or "local", '
+            f"not {kind!r}."
+        )
 
     for field in _REQUIRED_STRINGS:
         if not isinstance(raw.get(field), str) or not raw[field]:
