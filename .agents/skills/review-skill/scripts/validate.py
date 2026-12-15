@@ -841,7 +841,10 @@ _SKILLS_FOLDER_RE = re.compile(
     r"(?:^|(?<=[\s`(\[])|/)skills/([^/\s`)\]'\"]+)", re.MULTILINE
 )
 # `<other-skill skill dir>` / `<other-skill skill-dir>`: a named skill's folder.
-_NAMED_SKILL_DIR_RE = re.compile(r"<([A-Za-z0-9][\w-]*) skill[ -]dir>")
+# A determiner ("this", "the", "your", "its", "own") names this skill, not another.
+_NAMED_SKILL_DIR_RE = re.compile(
+    r"<(?!(?:this|the|your|its|own) )([A-Za-z0-9][\w-]*) skill[ -]dir>"
+)
 # A web URL: a path inside one points at another project, not a local folder.
 _URL_RE = re.compile(r"https?://[^\s)\]>`'\"]+")
 
