@@ -893,3 +893,32 @@ def test_the_rule_and_readme_state_who_needs_a_recorded_round() -> None:
         assert '"active": "harness"' in text, path.name
         assert "Dependabot" in text, path.name
         assert "writer's agent" in text, path.name
+
+
+_STACK_RESOLVE_REF = _SKILLS / "resolve-pr-concerns" / "references" / "stacked-prs.md"
+
+
+def test_the_harness_reviewer_never_reads_as_carrying_a_verdict() -> None:
+    """A local adapter's gate counts only rounds on the head; nothing carries.
+
+    So every "a clean merge or restack keeps its verdict" passage must exempt it,
+    or an agent never records a new final round and the gate stays red.
+    """
+    step2f = _section(_flat(_SKILL), "### 2f.")
+    assert "gets no carried verdict" in step2f
+    assert "a clean merge or restack included" in step2f
+    assert "--record --final" in step2f
+    stack = _flat(_STACK_RESOLVE_REF)
+    assert "For an app reviewer, final full reviews already done still count" in stack
+    assert "gets no carry" in stack
+
+
+def test_a_harness_round_is_recorded_before_its_fixes_are_committed() -> None:
+    """``--record`` needs the local HEAD to be the PR head."""
+    for path in (_SKILL, _HARNESS):
+        text = _flat(path)
+        assert "before you commit any fix" in text or (
+            "before committing any fix" in text
+        ), path.name
+        assert "before you push any fix" not in text, path.name
+        assert "before pushing any fix" not in text, path.name

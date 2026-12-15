@@ -54,8 +54,10 @@ against the PR's head and refuses when the local HEAD isn't it.
    - `won't fix: <reason>`: a false positive (`won't fix: not a bug - <why>`), or a
      real point you decline, with the reason.
    - `follow-up: #<issue>`: real, but out of this PR's scope. File the issue first.
-6. **Record the round before you push any fix** ("Recording a round"), so the head
-   it records is the head that was reviewed.
+6. **Record the round before you commit any fix** ("Recording a round"):
+   `--record` needs the local HEAD to be the PR head, so a fix committed first reads
+   `head_mismatch`, and once pushed the round would be recorded against the wrong
+   head.
 7. **Fix, push, and run the next round.** Stop the incremental rounds when a round
    leaves nothing to fix, or their budget is spent.
 8. **Finish with a final round on the final head** (`--final`): a review of the
@@ -74,7 +76,10 @@ on the same head (to correct a disposition, say), and the newest one counts.
   this PR, `<newest round's head>..HEAD`. That head is the `head` in the round's
   `--record` result, and in its marker comment (`<!-- local-review:v1 {...} -->`).
   The PR's first round has no earlier round: review the whole PR diff, as a final
-  round does.
+  round does. After a base change (a merge from the base, a rebase, a restack) that
+  range pulls in the base's commits: run a final round with the merge-base range
+  instead. The harness reviewer carries no verdict across heads, so the new head
+  needs one anyway.
 - **Final round** (required): the whole PR diff, from the merge base with the PR's
   base branch. `git fetch origin <base>`, then use
   `$(git merge-base HEAD origin/<base>)..HEAD`, the same `merge-base HEAD
@@ -102,7 +107,7 @@ The repository's rules. Read them before you review, and hold the change to them
 - AGENTS.md;
 - every file under .agents/rules/ whose scope covers a changed file;
 - .github/review-guidelines.md, which says what not to report;
-- the file that the "harness" entry's "notes" field names in
+- the file that the active entry's "notes" field names in
   .github/pr-reviewer.json, if it names one.
 
 Look for: bugs (wrong results, crashes, data loss, races, unhandled errors), security
@@ -231,8 +236,9 @@ the head:
 | a final round with `open` above 0 | failure | `<name>: N finding(s) unanswered on <sha7>` |
 | a final round with `open` 0 | success | `<name>: final round on <sha7>, N finding(s) answered`, plus ` (inline)` for an `--inline` round |
 
-`merge_gate.py` reports the same two blockers ("has no final round on the current
-head", "N finding(s) unanswered on the current head"), and `wait_for_pr_checks.py`
+`merge_gate.py` reports the same two blockers: `<name> has no final round on the
+current head — record one with local_review.py --record --final` and `N <name>
+finding(s) unanswered on the current head`. `wait_for_pr_checks.py`
 waits on CI only: there is no reviewer check to wait for. The docs-only and
 skills-update lanes and the CODEOWNERS half work as with any reviewer.
 
