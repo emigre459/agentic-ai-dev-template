@@ -106,7 +106,9 @@ _KEYS = sorted(_load_config()["reviewers"])
 _PR_KEYS = [k for k in _KEYS if _kind(_load_config()["reviewers"][k]) == "pr"]
 _LOCAL_KEYS = [k for k in _KEYS if _kind(_load_config()["reviewers"][k]) == "local"]
 # A local adapter's whole shape (spec #164 §1): anything else is a config error.
-_LOCAL_ALLOWED = frozenset({"kind", "display_name", "notes"})
+_LOCAL_ALLOWED = frozenset(
+    {"kind", "display_name", "notes", "review_skill", "fallback_prompt"}
+)
 
 
 def _tracked(*paths: str) -> list[Path]:
@@ -193,7 +195,7 @@ def test_every_adapter_is_well_formed(key: str) -> None:
 
 @pytest.mark.parametrize("key", _LOCAL_KEYS)
 def test_every_local_adapter_has_only_its_own_keys(key: str) -> None:
-    """A local adapter is ``kind``, ``display_name`` and ``notes``, nothing else.
+    """A local adapter has its own few keys (``_LOCAL_ALLOWED``), nothing else.
 
     A bot key on it would be a half-configured reviewer; reviewer_state.py rejects
     one too, but this names the file to fix.
@@ -213,6 +215,11 @@ def test_the_template_ships_the_harness_reviewer_active() -> None:
         "kind": "local",
         "display_name": "Harness reviewer",
         "notes": None,
+        "review_skill": {
+            "name": "superpowers:requesting-code-review",
+            "install_url": "https://github.com/obra/superpowers",
+        },
+        "fallback_prompt": None,
     }
 
 

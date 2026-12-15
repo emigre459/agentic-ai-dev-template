@@ -221,10 +221,40 @@ def _notes_root(config_path: Path) -> Path:
 
 
 def _load_notes(path: Path, key: str, value: Any) -> str | None:
-    """Validate one adapter's ``notes`` as written: null, or a literal relative path.
+    """Validate one adapter's ``notes`` as written (``_load_repo_path``)."""
+    return _load_repo_path(path, key, "notes", value, "a notes file")
+
+
+def _load_repo_path(
+    path: Path, key: str, field: str, value: Any, what: str
+) -> str | None:
+    """Validate a file field as written: null, or a literal repo-relative path.
 
     No ``~``, environment variables, absolute path, ``..`` or stray whitespace. Every
-    loader applies this; whether the file exists is ``_check_notes_file``'s job.
+    loader applies this; whether the file exists is ``_check_repo_file``'s job.
+
+    Parameters
+    ----------
+    path : Path
+        The config file, for the message.
+    key : str
+        The reviewer key.
+    field : str
+        The field the value is for (``notes``, ``fallback_prompt``).
+    value : Any
+        The value as written.
+    what : str
+        What the file is, for the message.
+
+    Returns
+    -------
+    str or None
+        The value, or ``None`` for null.
+
+    Raises
+    ------
+    ValueError
+        If the value is not null or a literal repo-relative path.
     """
     if value is None:
         return None
@@ -247,28 +277,56 @@ def _load_notes(path: Path, key: str, value: Any) -> str | None:
         )
     if problem:
         raise ValueError(
-            f"{path}: reviewers.{key}.notes {problem}. Point it at a notes file "
+            f"{path}: reviewers.{key}.{field} {problem}. Point it at {what} "
             "inside the repo, or set it to null."
         )
     return value
 
 
 def _check_notes_file(path: Path, key: str, notes: str) -> str:
-    """Resolve ``notes`` (symlinks included) and require a file inside the repo.
+    """Resolve ``notes`` to a file inside the repo (``_check_repo_file``)."""
+    return str(_check_repo_file(path, key, "notes", notes, "a notes file"))
 
-    Only the agent-facing path calls this: the agent opens the returned absolute
-    path. The merge gate never reads notes, so a renamed file mustn't block PRs.
+
+def _check_repo_file(path: Path, key: str, field: str, value: str, what: str) -> Path:
+    """Resolve a file field (symlinks included) and require a file inside the repo.
+
+    Only the agent-facing paths call this: the agent opens the returned absolute
+    path. The merge gate never reads these files, so a renamed one mustn't block PRs.
+
+    Parameters
+    ----------
+    path : Path
+        The config file: its ``.github`` parent is the repo root.
+    key : str
+        The reviewer key.
+    field : str
+        The field the value is for.
+    value : str
+        The repo-relative path.
+    what : str
+        What the file is, for the message.
+
+    Returns
+    -------
+    Path
+        The resolved absolute file.
+
+    Raises
+    ------
+    ValueError
+        If it resolves outside the repo or names no file.
     """
     root = _notes_root(path)
-    target = (root / notes).resolve()
+    target = (root / value).resolve()
     if not target.is_relative_to(root):
         problem = "resolves outside the repo (check for a symlink)"
     elif not target.is_file():
-        problem = f"names no file in the repo ({root / notes})"
+        problem = f"names no file in the repo ({root / value})"
     else:
-        return str(target)
+        return target
     raise ValueError(
-        f"{path}: reviewers.{key}.notes {problem}. Point it at a notes file inside "
+        f"{path}: reviewers.{key}.{field} {problem}. Point it at {what} inside "
         "the repo, or set it to null."
     )
 
@@ -572,6 +630,14 @@ def _load_completion_signals(
     return CompletionSignals(check, review)
 
 
+class ReviewSkill(NamedTuple):
+    """The review skill a local adapter's rounds use when the harness has it."""
+
+    name: str
+    #: Where to install it from: shown to the user when it isn't installed.
+    install_url: str | None
+
+
 class ReviewerAdapter(NamedTuple):
     """One reviewer's entry from ``.github/pr-reviewer.json``, validated + compiled."""
 
@@ -625,6 +691,11 @@ class ReviewerAdapter(NamedTuple):
     # ``"pr"``: a bot that reviews the PR on GitHub. ``"local"``: a reviewer run
     # in-session by the coding agent itself, so every bot field is empty.
     kind: str = "pr"
+    # A local adapter's review engine: the skill a round uses (``None``: always the
+    # prompt), and a repo-relative file replacing the bundled fallback prompt
+    # (``None``: the one in ``references/reviewers/harness.md``).
+    review_skill: ReviewSkill | None = None
+    fallback_prompt: str | None = None
 
 
 class RoundCaps(NamedTuple):
@@ -746,7 +817,93 @@ def _pattern_list(
 
 
 # The only keys a ``kind: "local"`` adapter may carry; the bot keys are rejected.
-LOCAL_ADAPTER_KEYS = frozenset({"kind", "display_name", "notes"})
+LOCAL_ADAPTER_KEYS = frozenset(
+    {"kind", "display_name", "notes", "review_skill", "fallback_prompt"}
+)
+#: The per-developer overlay, beside the committed config (``harness_review.py``).
+LOCAL_CONFIG_NAME = "pr-reviewer.local.json"
+#: What a fallback prompt must leave for the round to fill in.
+PROMPT_PLACEHOLDERS = ("{range}", "{issue}")
+_HTTPS_RE = re.compile(r"https://\S+")
+
+
+def _load_review_skill(path: Path, key: str, value: Any) -> ReviewSkill | None:
+    """Validate a local adapter's ``review_skill``: null, or a name and install URL.
+
+    Parameters
+    ----------
+    path : Path
+        The config file, for the message.
+    key : str
+        The reviewer key.
+    value : Any
+        The value as written.
+
+    Returns
+    -------
+    ReviewSkill or None
+        The skill, or ``None`` for null.
+
+    Raises
+    ------
+    ValueError
+        If it is not null or ``{"name", "install_url"}`` with valid values.
+    """
+    if value is None:
+        return None
+    if isinstance(value, dict) and set(value) == {"name", "install_url"}:
+        name, url = value["name"], value["install_url"]
+        if (
+            isinstance(name, str)
+            and re.fullmatch(r"\S+", name)
+            and (url is None or (isinstance(url, str) and _HTTPS_RE.fullmatch(url)))
+        ):
+            return ReviewSkill(name, url)
+    raise ValueError(
+        f"{path}: reviewers.{key}.review_skill must be null or "
+        '{"name": "<skill, no spaces>", "install_url": "https://..." or null}.'
+    )
+
+
+def fallback_prompt_path(config_path: Path, adapter: ReviewerAdapter) -> Path | None:
+    """Return the repo's own fallback prompt file, or ``None`` for the bundled one.
+
+    Parameters
+    ----------
+    config_path : Path
+        The config the adapter was loaded from.
+    adapter : ReviewerAdapter
+        The local adapter.
+
+    Returns
+    -------
+    Path or None
+        The resolved file.
+
+    Raises
+    ------
+    ValueError
+        If the file is missing, outside the repo, or lacks a placeholder.
+    """
+    if adapter.fallback_prompt is None:
+        return None
+    found = _check_repo_file(
+        config_path,
+        adapter.key,
+        "fallback_prompt",
+        adapter.fallback_prompt,
+        "a prompt file",
+    )
+    text = found.read_text()
+    missing = [p for p in PROMPT_PLACEHOLDERS if p not in text]
+    if missing:
+        raise ValueError(
+            f"{config_path}: reviewers.{adapter.key}.fallback_prompt: "
+            f"{adapter.fallback_prompt} has no {' or '.join(missing)} placeholder, "
+            "so the reviewer wouldn't know what to review."
+        )
+    return found
+
 
 # Matches nothing: the placeholder for the bot-only patterns a local adapter lacks.
 _NEVER = re.compile(r"(?!x)x")
@@ -756,6 +913,11 @@ def _load_local_adapter(
     path: Path, key: str, raw: Mapping[str, Any], *, check_notes: bool = False
 ) -> ReviewerAdapter:
     """Build the adapter for a ``kind: "local"`` entry, rejecting any bot key."""
+    if "cli" in raw:
+        raise ValueError(
+            f"{path}: reviewers.{key}.cli is per-developer (a teammate may not have "
+            f"that CLI): move it to .github/{LOCAL_CONFIG_NAME}, uncommitted."
+        )
     extra = sorted(set(raw) - LOCAL_ADAPTER_KEYS)
     if extra:
         raise ValueError(
@@ -803,6 +965,10 @@ def _load_local_adapter(
             else None
         ),
         kind="local",
+        review_skill=_load_review_skill(path, key, raw.get("review_skill")),
+        fallback_prompt=_load_repo_path(
+            path, key, "fallback_prompt", raw.get("fallback_prompt"), "a prompt file"
+        ),
     )
 
 
@@ -2153,19 +2319,21 @@ def disposition_kind(text: str) -> str:
     )
 
 
-def validate_findings(raw: Any) -> list[dict[str, Any]]:
+def validate_findings(raw: Any, *, dispositions: bool = True) -> list[dict[str, Any]]:
     """Validate a recorded round's findings (the fixed finding format).
 
     Parameters
     ----------
     raw : Any
         The parsed findings JSON: a list of objects.
+    dispositions : bool
+        ``False`` for a reviewer's own output, before the agent has dispositioned it.
 
     Returns
     -------
     list[dict[str, Any]]
-        The findings, each with exactly ``LOCAL_FINDING_FIELDS`` plus
-        ``disposition``.
+        The findings, each with exactly ``LOCAL_FINDING_FIELDS``, plus
+        ``disposition`` unless ``dispositions`` is false.
 
     Raises
     ------
@@ -2176,7 +2344,7 @@ def validate_findings(raw: Any) -> list[dict[str, Any]]:
     """
     if not isinstance(raw, list):
         raise TypeError("findings must be a JSON array")
-    fields = (*LOCAL_FINDING_FIELDS, "disposition")
+    fields = (*LOCAL_FINDING_FIELDS, *(("disposition",) if dispositions else ()))
     findings = []
     for index, item in enumerate(raw):
         where = f"finding {index}"
@@ -2187,7 +2355,7 @@ def validate_findings(raw: Any) -> list[dict[str, Any]]:
                 f"{where} must have exactly the fields {list(fields)}, got "
                 f"{sorted(item)}"
             )
-        for field in ("path", "title", "body", "disposition"):
+        for field in ("path", "title", "body", *fields[len(LOCAL_FINDING_FIELDS) :]):
             if not isinstance(item[field], str) or not item[field].strip():
                 raise ValueError(f"{where}.{field} must be a non-empty string")
             if field != "body" and ("\n" in item[field] or "\r" in item[field]):
@@ -2199,10 +2367,11 @@ def validate_findings(raw: Any) -> list[dict[str, Any]]:
             not isinstance(line, int) or isinstance(line, bool) or line < 1
         ):
             raise ValueError(f"{where}.line must be an integer >= 1 or null")
-        try:
-            disposition_kind(item["disposition"])
-        except ValueError as exc:
-            raise ValueError(f"{where}.disposition: {exc}") from exc
+        if dispositions:
+            try:
+                disposition_kind(item["disposition"])
+            except ValueError as exc:
+                raise ValueError(f"{where}.disposition: {exc}") from exc
         findings.append({field: item[field] for field in fields})
     return findings
 
@@ -2313,7 +2482,7 @@ def agent_review_state(
         ``configured``, ``kind``, ``phase``, ``before_final`` ``{used, cap}``,
         ``after_final`` ``{used, cap, from_change_requests}``, ``allowed`` (an
         incremental round may run), ``reviewed_head`` (an incremental round is on
-        the head), ``head_final`` (``{round, findings, open, fresh_context}`` of
+        the head), ``head_final`` (``{round, findings, open, fresh_context, engine}`` of
         the newest counted final round on the head, else ``None``),
         ``final_rounds`` (how many counted final rounds exist) and
         ``unverified_authors``.
@@ -2349,6 +2518,7 @@ def agent_review_state(
                 "findings": newest.get("findings"),
                 "open": newest.get("open"),
                 "fresh_context": newest.get("fresh_context"),
+                "engine": newest.get("engine"),
             }
             if newest
             else None

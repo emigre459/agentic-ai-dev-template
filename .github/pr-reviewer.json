@@ -12,7 +12,12 @@
     "harness": {
       "kind": "local",
       "display_name": "Harness reviewer",
-      "notes": null
+      "notes": null,
+      "review_skill": {
+        "name": "superpowers:requesting-code-review",
+        "install_url": "https://github.com/obra/superpowers"
+      },
+      "fallback_prompt": null
     },
     "bugbot": {
       "display_name": "Cursor Bugbot",

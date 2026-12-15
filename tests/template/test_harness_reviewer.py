@@ -99,6 +99,110 @@ def test_bot_logins_tolerate_a_local_adapter(tmp_path: Path) -> None:
     assert human_review.load_bot_logins(path) == frozenset(bot["bot_logins"])
 
 
+# --- The review engine keys: a review skill and its fallback prompt (#165) ------
+
+_SKILL = {"name": "s:review", "install_url": "https://x.example/s"}
+
+
+def test_a_local_adapter_takes_a_review_skill_and_fallback_prompt(
+    tmp_path: Path,
+) -> None:
+    a = load(
+        tmp_path,
+        {
+            "kind": "local",
+            "display_name": "H",
+            "review_skill": _SKILL,
+            "fallback_prompt": None,
+        },
+    )
+    assert a.review_skill == reviewer_state.ReviewSkill(
+        "s:review", "https://x.example/s"
+    )
+    assert a.fallback_prompt is None
+
+
+def test_review_skill_and_fallback_prompt_are_optional(tmp_path: Path) -> None:
+    a = load(tmp_path, {"kind": "local", "display_name": "H"})
+    assert a.review_skill is None and a.fallback_prompt is None
+
+
+@pytest.mark.parametrize(
+    "skill",
+    [
+        "s",
+        {},
+        {"name": "", "install_url": None},
+        {"name": "a\nb", "install_url": None},
+        {"name": "has space", "install_url": None},
+        {"name": "s", "install_url": "http://x.example"},
+        {"name": "s"},
+        {"name": "s", "install_url": None, "extra": 1},
+    ],
+)
+def test_a_bad_review_skill_is_rejected(tmp_path: Path, skill: Any) -> None:
+    with pytest.raises(ValueError, match=r"reviewers\.h\.review_skill"):
+        load(tmp_path, {"kind": "local", "display_name": "H", "review_skill": skill})
+
+
+def test_a_bad_fallback_prompt_path_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="fallback_prompt"):
+        load(
+            tmp_path,
+            {"kind": "local", "display_name": "H", "fallback_prompt": "../p.md"},
+        )
+
+
+def test_cli_in_the_committed_config_points_to_the_local_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="pr-reviewer.local.json"):
+        load(
+            tmp_path,
+            {"kind": "local", "display_name": "H", "cli": {"command": ["codex"]}},
+        )
+
+
+def _repo_with_prompt(tmp_path: Path, prompt: str) -> tuple[Path, Any]:
+    github = tmp_path / ".github"
+    github.mkdir()
+    (tmp_path / "p.md").write_text(prompt)
+    config = github / "pr-reviewer.json"
+    entry = {"kind": "local", "display_name": "H", "fallback_prompt": "p.md"}
+    config.write_text(json.dumps({"active": "h", "reviewers": {"h": entry}}))
+    return config, reviewer_state.load_reviewer(config)
+
+
+def test_a_fallback_prompt_file_needs_both_placeholders(tmp_path: Path) -> None:
+    config, adapter = _repo_with_prompt(tmp_path, "Review {range} only")
+    with pytest.raises(ValueError, match=r"\{issue\}"):
+        reviewer_state.fallback_prompt_path(config, adapter)
+
+
+def test_a_fallback_prompt_file_resolves(tmp_path: Path) -> None:
+    config, adapter = _repo_with_prompt(tmp_path, "Review {range} for {issue}")
+    found = reviewer_state.fallback_prompt_path(config, adapter)
+    assert found == (tmp_path / "p.md").resolve()
+
+
+def test_no_fallback_prompt_has_no_path(tmp_path: Path) -> None:
+    a = load(tmp_path, {"kind": "local", "display_name": "H"})
+    assert reviewer_state.fallback_prompt_path(tmp_path / "c.json", a) is None
+
+
+def test_findings_without_dispositions_validate() -> None:
+    raw = {k: v for k, v in FINDINGS[0].items() if k != "disposition"}
+    assert reviewer_state.validate_findings([raw], dispositions=False) == [raw]
+    with pytest.raises(ValueError, match="exactly the fields"):
+        reviewer_state.validate_findings(FINDINGS, dispositions=False)
+
+
+def test_head_final_carries_the_engine(tmp_path: Path) -> None:
+    comment = _prior(final=True)
+    record = marker_of(comment["body"]) | {"engine": "cli:codex"}
+    comment["body"] = reviewer_state.local_review_marker(record)
+    assert _agent_state(tmp_path, [comment])["head_final"]["engine"] == "cli:codex"
+    assert _agent_state(tmp_path, [_prior(final=True)])["head_final"]["engine"] is None
+
+
 # --- Recording an agent-run round ---------------------------------------------
 
 _load("review_preflight")  # local_review imports it by name
@@ -166,6 +270,18 @@ class _Fake:
             sleep=lambda _s: None,
             writer_check=reviewer_state.ACCEPT_ALL,
         )
+
+
+def _agent_state(tmp_path: Path, comments: list[dict[str, Any]]) -> dict[str, Any]:
+    state: dict[str, Any] = reviewer_state.agent_review_state(
+        comments,
+        _adapter(tmp_path),
+        RoundCaps(),
+        HEAD,
+        reviews=[],
+        writer_check=reviewer_state.ACCEPT_ALL,
+    )
+    return state
 
 
 def _adapter(tmp_path: Path) -> Any:
