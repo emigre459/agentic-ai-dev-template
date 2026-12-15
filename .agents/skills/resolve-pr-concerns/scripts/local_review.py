@@ -41,8 +41,10 @@ after it (``null`` when unreadable). The PR record carries both too.
 
 A usage error or a bad reviewer config exits 64.
 
-``--record PATH [--final] [--inline]`` records a round an agent ran itself (a local
-adapter only): PATH is the findings JSON (``reviewer_state.validate_findings``).
+``--record PATH [--final] [--inline] [--engine ENGINE]`` records a round an agent ran
+itself (a local adapter only): PATH is the findings JSON
+(``reviewer_state.validate_findings``), ENGINE what reviewed it: ``prompt``,
+``skill:<name>`` or ``cli:<name>``. Without it the record says the engine isn't stated.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ from typing import Any, NamedTuple
 import review_preflight
 from reviewer_state import (
     BASE_PLACEHOLDER,
+    ENGINE_NAME,
     LOCAL_FINDING_FIELDS,
     REJECT_ALL,
     LocalReviewSpec,
@@ -91,6 +94,7 @@ EXIT_CODES = {
 }
 #: Findings listed in the PR record; the rest are counted, and the JSON has them all.
 _MAX_LISTED = 30
+_ENGINE_RE = re.compile(rf"prompt|(?:skill|cli):{ENGINE_NAME}")
 #: Right after a push the PR API can still name the old head for a few seconds.
 _API_CATCH_UP_TRIES = 6
 _API_CATCH_UP_SECONDS = 5.0
@@ -485,11 +489,16 @@ def _agent_record_body(
     sha7, base7 = record["head"][:7], record["base"][:7]
     kind = "final" if record["final"] else "incremental"
     how = "" if record["fresh_context"] else ", run inline (not a fresh context)"
+    engine = record["engine"]
+    via = f"via {_code_span(engine)}" if engine else "engine not stated"
+    if engine == "prompt" and adapter.review_skill is not None:
+        skill = _code_span(adapter.review_skill.name)
+        via += f", not the configured skill {skill}"
     lines = [
         local_review_marker(record),
         (
             f"**{adapter.display_name}**, {kind} round {record['round']}{how}, of "
-            f"`{sha7}` against `{base7}`: {len(findings)} finding(s), "
+            f"`{sha7}` against `{base7}`, {via}: {len(findings)} finding(s), "
             f"{record['open']} unanswered."
         ),
         "",
@@ -522,6 +531,7 @@ def record(
     *,
     final: bool,
     inline: bool,
+    engine: str | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Record a review round the agent ran itself, within its budget.
 
@@ -552,6 +562,9 @@ def record(
         Record a final (whole-PR) round rather than an incremental one.
     inline : bool
         The review ran in the agent's own context, not a fresh one.
+    engine : str or None
+        What reviewed: ``prompt``, ``skill:<name>`` or ``cli:<name>``; ``None`` when
+        the caller didn't say.
 
     Returns
     -------
@@ -629,6 +642,7 @@ def record(
         "findings": len(findings),
         "open": sum(1 for f in findings if disposition_kind(f["disposition"]) == "fix"),
         "fresh_context": not inline,
+        "engine": engine,
     }
     body = _agent_record_body(adapter, rec, findings)
     try:
@@ -868,9 +882,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--final", action="store_true", help="with --record")
     parser.add_argument("--inline", action="store_true", help="with --record")
+    parser.add_argument(
+        "--engine",
+        default=None,
+        help="with --record, what reviewed: prompt, skill:<name> or cli:<name>",
+    )
     args = parser.parse_args(argv)
-    if (args.final or args.inline) and args.record is None:
-        print("--final and --inline need --record", file=sys.stderr)
+    if args.record is None and (args.final or args.inline or args.engine is not None):
+        print("--final, --inline and --engine need --record", file=sys.stderr)
+        return 64
+    if args.engine is not None and not _ENGINE_RE.fullmatch(args.engine):
+        print(
+            f"--engine must be prompt, skill:<name> or cli:<name>, not {args.engine!r}",
+            file=sys.stderr,
+        )
         return 64
     try:
         adapter = load_reviewer(args.config)
@@ -903,6 +928,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             text,
             final=args.final,
             inline=args.inline,
+            engine=args.engine,
         )
     else:
         result, code = review(args.repo, args.pr, adapter, caps, real_deps(args.repo))

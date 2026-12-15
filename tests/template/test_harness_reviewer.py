@@ -99,6 +99,110 @@ def test_bot_logins_tolerate_a_local_adapter(tmp_path: Path) -> None:
     assert human_review.load_bot_logins(path) == frozenset(bot["bot_logins"])
 
 
+# --- The review engine keys: a review skill and its fallback prompt (#165) ------
+
+_SKILL = {"name": "s:review", "install_url": "https://x.example/s"}
+
+
+def test_a_local_adapter_takes_a_review_skill_and_fallback_prompt(
+    tmp_path: Path,
+) -> None:
+    a = load(
+        tmp_path,
+        {
+            "kind": "local",
+            "display_name": "H",
+            "review_skill": _SKILL,
+            "fallback_prompt": None,
+        },
+    )
+    assert a.review_skill == reviewer_state.ReviewSkill(
+        "s:review", "https://x.example/s"
+    )
+    assert a.fallback_prompt is None
+
+
+def test_review_skill_and_fallback_prompt_are_optional(tmp_path: Path) -> None:
+    a = load(tmp_path, {"kind": "local", "display_name": "H"})
+    assert a.review_skill is None and a.fallback_prompt is None
+
+
+@pytest.mark.parametrize(
+    "skill",
+    [
+        "s",
+        {},
+        {"name": "", "install_url": None},
+        {"name": "a\nb", "install_url": None},
+        {"name": "has space", "install_url": None},
+        {"name": "s", "install_url": "http://x.example"},
+        {"name": "s"},
+        {"name": "s", "install_url": None, "extra": 1},
+    ],
+)
+def test_a_bad_review_skill_is_rejected(tmp_path: Path, skill: Any) -> None:
+    with pytest.raises(ValueError, match=r"reviewers\.h\.review_skill"):
+        load(tmp_path, {"kind": "local", "display_name": "H", "review_skill": skill})
+
+
+def test_a_bad_fallback_prompt_path_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="fallback_prompt"):
+        load(
+            tmp_path,
+            {"kind": "local", "display_name": "H", "fallback_prompt": "../p.md"},
+        )
+
+
+def test_cli_in_the_committed_config_points_to_the_local_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="pr-reviewer.local.json"):
+        load(
+            tmp_path,
+            {"kind": "local", "display_name": "H", "cli": {"command": ["codex"]}},
+        )
+
+
+def _repo_with_prompt(tmp_path: Path, prompt: str) -> tuple[Path, Any]:
+    github = tmp_path / ".github"
+    github.mkdir()
+    (tmp_path / "p.md").write_text(prompt)
+    config = github / "pr-reviewer.json"
+    entry = {"kind": "local", "display_name": "H", "fallback_prompt": "p.md"}
+    config.write_text(json.dumps({"active": "h", "reviewers": {"h": entry}}))
+    return config, reviewer_state.load_reviewer(config)
+
+
+def test_a_fallback_prompt_file_needs_both_placeholders(tmp_path: Path) -> None:
+    config, adapter = _repo_with_prompt(tmp_path, "Review {range} only")
+    with pytest.raises(ValueError, match=r"\{issue\}"):
+        reviewer_state.fallback_prompt_path(config, adapter)
+
+
+def test_a_fallback_prompt_file_resolves(tmp_path: Path) -> None:
+    config, adapter = _repo_with_prompt(tmp_path, "Review {range} for {issue}")
+    found = reviewer_state.fallback_prompt_path(config, adapter)
+    assert found == (tmp_path / "p.md").resolve()
+
+
+def test_no_fallback_prompt_has_no_path(tmp_path: Path) -> None:
+    a = load(tmp_path, {"kind": "local", "display_name": "H"})
+    assert reviewer_state.fallback_prompt_path(tmp_path / "c.json", a) is None
+
+
+def test_findings_without_dispositions_validate() -> None:
+    raw = {k: v for k, v in FINDINGS[0].items() if k != "disposition"}
+    assert reviewer_state.validate_findings([raw], dispositions=False) == [raw]
+    with pytest.raises(ValueError, match="exactly the fields"):
+        reviewer_state.validate_findings(FINDINGS, dispositions=False)
+
+
+def test_head_final_carries_the_engine(tmp_path: Path) -> None:
+    comment = _prior(final=True)
+    record = marker_of(comment["body"]) | {"engine": "cli:codex"}
+    comment["body"] = reviewer_state.local_review_marker(record)
+    assert _agent_state(tmp_path, [comment])["head_final"]["engine"] == "cli:codex"
+    assert _agent_state(tmp_path, [_prior(final=True)])["head_final"]["engine"] is None
+
+
 # --- Recording an agent-run round ---------------------------------------------
 
 _load("review_preflight")  # local_review imports it by name
@@ -168,8 +272,21 @@ class _Fake:
         )
 
 
-def _adapter(tmp_path: Path) -> Any:
-    return load(tmp_path, {"kind": "local", "display_name": "Harness reviewer"})
+def _agent_state(tmp_path: Path, comments: list[dict[str, Any]]) -> dict[str, Any]:
+    state: dict[str, Any] = reviewer_state.agent_review_state(
+        comments,
+        _adapter(tmp_path),
+        RoundCaps(),
+        HEAD,
+        reviews=[],
+        writer_check=reviewer_state.ACCEPT_ALL,
+    )
+    return state
+
+
+def _adapter(tmp_path: Path, **keys: Any) -> Any:
+    entry = {"kind": "local", "display_name": "Harness reviewer", **keys}
+    return load(tmp_path, entry)
 
 
 def _rec(
@@ -247,6 +364,7 @@ def test_a_final_round_is_recorded_with_its_counts(tmp_path: Path) -> None:
         "findings": 2,
         "open": 1,
         "fresh_context": True,
+        "engine": None,
     }
     assert "Harness reviewer" in fake.posted[0] and "final round" in fake.posted[0]
     assert "2 finding(s), 1 unanswered" in fake.posted[0]
@@ -544,6 +662,75 @@ def test_an_unverified_author_is_excluded_and_listed(tmp_path: Path) -> None:
     )
     assert state["head_final"] is None and state["final_rounds"] == 0
     assert state["unverified_authors"] == ["flaky"]
+
+
+# --- The engine a round ran through (#165) --------------------------------------
+
+
+def _rec_engine(tmp_path: Path, skill: Any, **engine: str) -> str:
+    fake = _Fake()
+    _, code = local_review.record(
+        "o/r",
+        7,
+        _adapter(tmp_path, review_skill=skill),
+        RoundCaps(),
+        fake.deps(),
+        "[]",
+        final=True,
+        inline=False,
+        **engine,
+    )
+    assert code == 0
+    return fake.posted[0]
+
+
+def test_the_record_names_its_engine(tmp_path: Path) -> None:
+    body = _rec_engine(tmp_path, _SKILL, engine="cli:codex")
+    assert marker_of(body)["engine"] == "cli:codex"
+    assert "via `cli:codex`" in body
+    assert "configured skill" not in body
+
+
+def test_a_round_recorded_without_an_engine_claims_none(tmp_path: Path) -> None:
+    """A forgotten flag must not say the prompt ran, or that the skill didn't."""
+    body = _rec_engine(tmp_path, _SKILL)
+    assert marker_of(body)["engine"] is None
+    assert "engine not stated" in body
+    assert "via" not in body and "configured skill" not in body
+
+
+def test_a_prompt_round_says_it_is_not_the_configured_skills(tmp_path: Path) -> None:
+    """True whether the skill was missing or ran and gave no usable reply."""
+    body = _rec_engine(tmp_path, _SKILL, engine="prompt")
+    assert "via `prompt`, not the configured skill `s:review`:" in body
+    assert "configured skill" not in _rec_engine(
+        tmp_path, _SKILL, engine="skill:s:review"
+    )
+
+
+def _record_args(tmp_path: Path, *extra: str) -> list[str]:
+    config = _write(tmp_path, {"h": {"kind": "local", "display_name": "H"}})
+    return ["--repo", "o/r", "--pr", "7", "--config", str(config), *extra]
+
+
+@pytest.mark.parametrize(
+    "engine", ["codex", "cli:", "skill:", "cli:a b", "cli:a`b", ""]
+)
+def test_a_malformed_engine_is_a_usage_error(
+    tmp_path: Path, capsys: Any, engine: str
+) -> None:
+    findings = tmp_path / "f.json"
+    findings.write_text("[]")
+    args = _record_args(tmp_path, "--record", str(findings), "--engine", engine)
+    assert local_review.main(args) == 64
+    assert "--engine" in capsys.readouterr().err
+
+
+def test_an_engine_without_a_record_is_a_usage_error(
+    tmp_path: Path, capsys: Any
+) -> None:
+    assert local_review.main(_record_args(tmp_path, "--engine", "prompt")) == 64
+    assert "need --record" in capsys.readouterr().err
 
 
 # --- State for a local adapter --------------------------------------------------

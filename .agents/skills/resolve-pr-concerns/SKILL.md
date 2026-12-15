@@ -18,7 +18,7 @@ This skill exists because PRs accumulate signal from multiple sources (bots, hum
 - Per-fix discipline → `superpowers:test-driven-development` (RED → Verify-RED → GREEN → Verify-GREEN; iron law)
 - Non-obvious root causes (CI failure that isn't lint/test, reviewer finding that's symptom not cause) → `superpowers:systematic-debugging` before patching
 - Independent fixes in parallel (gated, capped at 4) → `superpowers:dispatching-parallel-agents` + `superpowers:using-git-worktrees` (`references/parallel-fixes.md`)
-- The harness reviewer's rounds → a reviewer subagent with fresh context, given the prompt in `references/reviewers/harness.md` ("Harness review rounds")
+- The harness reviewer's rounds → a reviewer subagent with fresh context, using the review skill the config names (its `review_skill`) or the bundled prompt in `references/reviewers/harness.md` ("Harness review rounds")
 - Status-summary fresh-evidence backstop → `superpowers:verification-before-completion`
 
 **Project-knowledge core (what this skill owns and is unique for):**
@@ -148,13 +148,13 @@ A PR review request spends the developer's PR quota, which is small and, with so
 
 ### Harness review rounds (a local adapter)
 
-When `reviewer_state.py` reports `local_review.kind: "local"` (the `harness` reviewer, `"kind": "local"` in the config), no reviewer app is involved: you review the PR with your own subagents and record every round on the PR. **Read `references/reviewers/harness.md` first**: it holds the reviewer prompt, the no-subagent fallback (`--inline`), the finding format, every status and the threat model. The loop:
+When `reviewer_state.py` reports `local_review.kind: "local"` (the `harness` reviewer, `"kind": "local"` in the config), no reviewer app is involved: you review the PR with your own subagents and record every round on the PR. **Read `references/reviewers/harness.md` first**: it holds the review engines, the reviewer prompt, the no-subagent fallback (`--inline`), the finding format, every status and the threat model. The loop:
 
-1. **Review**: dispatch a subagent with fresh context with the notes' prompt, on the round's range: an incremental round reviews the commits since the newest recorded round, a final round the whole PR diff (`merge-base HEAD origin/<base>`..HEAD).
+1. **Review**, on the round's range: an incremental round reviews the commits since the newest recorded round, a final round the whole PR diff (`merge-base HEAD origin/<base>`..HEAD). `python3 <skill-dir>/scripts/harness_review.py plan --repo <owner>/<repo> --range <A>..<B> --issue <n>` prints the request for each engine: dispatch a subagent with fresh context with `requests.skill` when the configured skill is installed in your harness, else with `requests.prompt`. **If the config names a skill you don't have, warn the user loudly in chat** and give its `install_url` (wording in the notes). Read the reply with `harness_review.py parse <reply-file>`: `failed` is never a clean round, so say so and use the next engine.
 2. **Verify and answer**: check each finding against the code (Step 3's discipline) and give every one a disposition: `fix`, `won't fix: <reason>` or `follow-up: #<issue>`. Keep every finding the reviewer returned.
 3. **Record before committing any fix**, from the PR's worktree with the head pushed (`record` needs the local HEAD to be the PR head):
    ```bash
-   python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --record findings.json [--final] [--inline]
+   python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --record findings.json --engine <skill:<name>|prompt> [--final] [--inline]
    ```
    `reviewed` → fix the `fix` findings, push, run the next round; `already_reviewed` → this head has an incremental round, push first; `budget_spent` → move to the final round; `head_mismatch` → if you committed fixes after the review, record from the reviewed head (or rerun the review on the new head), else push and record again; `invalid_findings` → fix the file (nothing was posted); `failed` with `record_body` → post it by hand, don't record again.
 4. **Finish with a `--final` round on the final head.** Only incremental rounds are budgeted (`max_local_before_final`, `max_local_after_final`, plus `local_rounds_per_change_request`); a final round is never refused, and `max_fix_iterations` (Loop guards) is what stops a loop that doesn't converge.
