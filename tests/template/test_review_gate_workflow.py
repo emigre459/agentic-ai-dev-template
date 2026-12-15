@@ -35,7 +35,7 @@ def test_ci_runs_on_merge_group_commits() -> None:
 def test_review_gate_triggers_and_permissions() -> None:
     wf = _load("review-gate.yml")
     assert set(wf["on"]) == {
-        "pull_request_target",
+        "pull_request",
         "issue_comment",
         "pull_request_review",
         "check_run",
@@ -70,7 +70,35 @@ def test_check_runs_with_no_pr_are_skipped() -> None:
         " && (github.event_name != 'check_run'"
         " || (github.event.check_run.app.slug != 'github-actions'"
         " && github.event.check_run.pull_requests[0]))"
+        " && (!github.event.pull_request"
+        " || github.event.pull_request.head.repo.full_name == github.repository)"
     )
+
+
+def test_pull_request_trigger_not_pull_request_target() -> None:
+    """GitHub blocks `pull_request_target` on public repos by default (2026-12-02).
+
+    Every run on that event ended in startup_failure, so a new head got no status
+    until another event came. `pull_request` keeps the same types.
+    """
+    on = _load("review-gate.yml")["on"]
+    assert "pull_request_target" not in on
+    assert on["pull_request"] == {
+        "types": ["opened", "synchronize", "reopened", "ready_for_review"]
+    }
+
+
+def test_fork_prs_are_skipped_on_pr_events() -> None:
+    """A fork PR's `pull_request` / `pull_request_review` token is read-only.
+
+    Posting the status would fail and leave a red run; the schedule heals those
+    PRs instead. Events without a PR payload (comments, check runs, the schedule)
+    still run.
+    """
+    assert (
+        "(!github.event.pull_request"
+        " || github.event.pull_request.head.repo.full_name == github.repository)"
+    ) in _gate_job()["if"]
 
 
 def test_check_run_events_resolve_their_pr() -> None:

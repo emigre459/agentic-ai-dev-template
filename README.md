@@ -641,6 +641,25 @@ that submitted no review; `reviewer_state.py` reports `check_signal.state:
 run with no PR attached (a branch push, or a fork PR) is skipped, and the 30-minute
 schedule heals it and anything else a run misses.
 
+At the first release after v0.6.2, also switch the gate's `pull_request_target:`
+trigger to `pull_request:` (same types), and append the fork skip to the job's
+`if:`, or recopy the file from that tag. Since 2026-12-02 GitHub blocks
+`pull_request_target` on public repos that have no Actions policy allowing it, so
+in a public repo every run for an opened PR or a push ends in `startup_failure`,
+and a new head gets no `review-gate` status until a comment, a check run or the
+schedule arrives. A fork PR's `pull_request` token is read-only, so its runs are
+skipped and the schedule heals them:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+jobs:
+  compute:
+    if: <your existing condition> && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)
+```
+
 The second is the drift check, a job in your CI workflow. Name it `skills drift`, so
 it can be a required check. It only reads the repo, so it keeps its token read-only;
 without a `permissions:` block here or at the top of your workflow, CodeQL flags the
