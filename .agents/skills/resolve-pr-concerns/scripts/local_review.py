@@ -60,7 +60,7 @@ import review_preflight
 from reviewer_state import (
     BASE_PLACEHOLDER,
     LOCAL_FINDING_FIELDS,
-    ACCEPT_ALL,
+    REJECT_ALL,
     LocalReviewSpec,
     NoActiveReviewer,
     ReviewerAdapter,
@@ -104,7 +104,7 @@ class Deps(NamedTuple):
     post: Callable[[str, int, str], str]
     preflight: Callable[[ReviewerAdapter], dict[str, Any]]
     sleep: Callable[[float], None]
-    writer_check: WriterCheck = ACCEPT_ALL
+    writer_check: WriterCheck = REJECT_ALL
 
 
 def _git(args: Sequence[str]) -> str:

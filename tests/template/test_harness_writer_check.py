@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from test_harness_reviewer import (
     HEAD,
-    NAME,
     RoundCaps,
     _adapter,
     _final_comment,
@@ -55,8 +54,8 @@ def _verdict(answer: Any) -> str:
         ({"permission": "read", "role_name": "triage"}, "not_writer"),
         ({"permission": "read"}, "not_writer"),
         ({"permission": "none"}, "not_writer"),
-        (_err("gh: Not Found (HTTP 404)"), "not_writer"),
-        (_err("HTTP 404"), "not_writer"),
+        (_err("gh: Not Found (HTTP 404)"), "unverified"),
+        (_err("HTTP 404"), "unverified"),
         (_err("gh: Must have push access (HTTP 403)"), "unverified"),
         (_err(""), "unverified"),
         ({}, "unverified"),
@@ -160,6 +159,25 @@ def test_a_non_writers_incremental_markers_do_not_spend_the_budget(
         comments, _adapter(tmp_path), check
     )
     assert records == [] and unverified == []
+    state = reviewer_state.agent_review_state(
+        comments, _adapter(tmp_path), RoundCaps(), HEAD, reviews=[], writer_check=check
+    )
+    assert state["before_final"]["used"] == 0
+
+
+def test_the_defaults_fail_closed(tmp_path: Path) -> None:
+    assert reviewer_state.REJECT_ALL("anyone") == "unverified"
+    assert (
+        local_review.Deps._field_defaults["writer_check"] is reviewer_state.REJECT_ALL
+    )
+    with pytest.raises(TypeError):
+        reviewer_state.agent_review_state(  # type: ignore[call-arg]
+            [], _adapter(tmp_path), RoundCaps(), HEAD, reviews=[]
+        )
+    with pytest.raises(TypeError):
+        reviewer_state.collect_local_state(  # type: ignore[call-arg]
+            "o/r", 7, _adapter(tmp_path), RoundCaps(), gh=_Perm({})
+        )
 
 
 def test_collect_state_uses_the_repo_writer_check(
@@ -199,4 +217,3 @@ def test_real_deps_checks_writers_for_the_repo(
     )
     deps = local_review.real_deps("o/r")
     assert deps.writer_check("someone") == "not_writer"
-    assert NAME  # imported marker constant stays in use

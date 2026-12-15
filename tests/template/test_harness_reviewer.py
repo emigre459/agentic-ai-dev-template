@@ -164,6 +164,7 @@ class _Fake:
             post=self.post,
             preflight=unused,
             sleep=lambda _s: None,
+            writer_check=reviewer_state.ACCEPT_ALL,
         )
 
 
@@ -330,6 +331,7 @@ def test_a_final_round_may_be_recorded_again_on_the_same_head(tmp_path: Path) ->
         RoundCaps(),
         HEAD,
         reviews=[],
+        writer_check=reviewer_state.ACCEPT_ALL,
     )
     assert state["head_final"]["round"] == 2 and state["head_final"]["open"] == 0
 
@@ -529,7 +531,12 @@ def _state(tmp_path: Path, comments: list[dict[str, Any]]) -> dict[str, Any]:
         raise AssertionError(args)
 
     state: dict[str, Any] = reviewer_state.collect_local_state(
-        "o/r", 7, _adapter(tmp_path), RoundCaps(), gh=gh
+        "o/r",
+        7,
+        _adapter(tmp_path),
+        RoundCaps(),
+        gh=gh,
+        writer_check=reviewer_state.ACCEPT_ALL,
     )
     return state
 

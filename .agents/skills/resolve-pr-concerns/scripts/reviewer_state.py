@@ -2057,6 +2057,15 @@ def ACCEPT_ALL(login: str) -> str:
     return "writer"
 
 
+def REJECT_ALL(login: str) -> str:
+    """Return ``"unverified"`` for everyone: the fail-closed ``WriterCheck``.
+
+    The default wherever a real check was not supplied, so a marker never counts
+    by accident.
+    """
+    return "unverified"
+
+
 def make_writer_check(
     repo: str, gh: Callable[[Sequence[str]], Any] | None = None
 ) -> WriterCheck:
@@ -2096,11 +2105,8 @@ def _lookup_writer(gh: Callable[[Sequence[str]], Any], repo: str, login: str) ->
         permission = gh(["api", f"repos/{repo}/collaborators/{login}/permission"])[
             "permission"
         ]
-    except subprocess.CalledProcessError as exc:
-        stderr = str(exc.stderr or "")
-        return (
-            "not_writer" if "404" in stderr or "Not Found" in stderr else "unverified"
-        )
+    except subprocess.CalledProcessError:
+        return "unverified"
     except (KeyError, TypeError):
         return "unverified"
     return "writer" if permission in ("admin", "write") else "not_writer"
@@ -2265,7 +2271,7 @@ def agent_review_state(
     head_sha: str,
     *,
     reviews: Iterable[Mapping[str, Any]],
-    writer_check: WriterCheck = ACCEPT_ALL,
+    writer_check: WriterCheck,
 ) -> dict[str, Any]:
     """Budget a local adapter's agent-run rounds from their counted records.
 
@@ -2289,7 +2295,7 @@ def agent_review_state(
     reviews : Iterable[Mapping[str, Any]]
         PR reviews as returned by the GitHub REST API.
     writer_check : WriterCheck
-        Whether a marker's author may count; defaults to everyone.
+        Whether a marker's author may count (required).
 
     Returns
     -------
@@ -3803,7 +3809,7 @@ def collect_local_state(
     caps: RoundCaps = DEFAULT_ROUND_CAPS,
     *,
     gh: Callable[[Sequence[str]], Any] = _gh_json,
-    writer_check: WriterCheck = ACCEPT_ALL,
+    writer_check: WriterCheck,
 ) -> dict[str, Any]:
     """Return the reviewer state for a local adapter without any GraphQL.
 
@@ -3825,7 +3831,7 @@ def collect_local_state(
     gh : Callable[[Sequence[str]], Any]
         Runs ``gh`` and returns its parsed JSON.
     writer_check : WriterCheck
-        Whether a marker's author may count; defaults to everyone.
+        Whether a marker's author may count (required).
 
     Returns
     -------
