@@ -187,7 +187,9 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
     """Without resolve-pr-concerns, a PR with an active reviewer is never merge-ready.
 
     The final full review is that skill's job, so the fallback reports what was done
-    and names the comment that asks for the review.
+    and names the comment that asks for the review. A local adapter (the harness
+    reviewer) has no such comment: its final round is recorded by that skill, so the
+    fallback says none is recorded.
 
     Parameters
     ----------
@@ -201,6 +203,8 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
         "final review not run",
         "unresolved review thread",
         "awaiting resolution",
+        '`"kind": "local"`',
+        "no final round is recorded on the head",
     ):
         assert phrase in row, f"{skill}'s `resolve-pr-concerns` row lacks {phrase!r}"
 
