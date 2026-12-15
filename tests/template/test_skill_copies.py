@@ -123,3 +123,16 @@ def test_board_skills_cite_their_own_conventions(path: str) -> None:
     foreign = _FOREIGN_SECTION.search(text)
     assert foreign is None, f"cite `references/kanban-conventions.md` §N: {foreign}"
     assert "clean-up-kanban/SKILL.md" not in text
+
+
+def test_in_flight_branch_pattern_keeps_the_agents_md_precedence() -> None:
+    """§7 resolves the branch pattern the way build-from-issue Step 1a does.
+
+    A branch-naming line in ``AGENTS.md`` wins over the skill-config section, so a
+    repo that names branches only there still has its in-flight branches found.
+    """
+    text = " ".join((_REPO / COPY_GROUPS["kanban-conventions"][0]).read_text().split())
+    assert (
+        "a branch-naming line in `AGENTS.md`, else the `## Branch pattern` section"
+        in text
+    )

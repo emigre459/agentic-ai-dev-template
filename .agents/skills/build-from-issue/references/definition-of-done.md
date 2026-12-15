@@ -138,7 +138,7 @@ item 3's follow-on cards and re-homes, and the gap cards above.
 3. **Find the DoD card:** the epic's open sub-issue labeled `definition-of-done`.
    This prints its number and database ID:
    `gh api repos/<owner>/<repo>/issues/<epic>/sub_issues --paginate --jq '.[] | select(.state=="open") | select(any(.labels[]; .name=="definition-of-done")) | "\(.number) \(.id)"'`.
-   **No open DoD card:** offer to create one (`references/kanban-conventions.md` §1b)
+   **No open DoD card:** offer to create one, per `references/kanban-conventions.md` §1b
    and create it only with the user's OK. It is blocked by every open sibling, and
    the DoD → epic edge is wired only if that edge is missing (GitHub refuses a
    duplicate).

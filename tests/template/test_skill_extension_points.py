@@ -122,7 +122,7 @@ _EDIT_VERB = r"\b(?:add|create|write|put|edit|modify|update|change|patch|fix|rew
 # A section citation read as a source of rules: a read word or "(" right before a
 # `references/<file>.md` path, then a section mark ("per `references/x.md` §3",
 # "(`references/x.md` §1b)"). A bare path after an edit verb still counts.
-_READ_WORDS = ("per ", "per the ", "see ", "(", "read ")
+_READ_WORDS = ("per ", "per the ", "see ", "read ")
 _READ_CITATION = (
     "(?:"
     + "|".join(f"(?<={re.escape(w + tick)})" for w in _READ_WORDS for tick in ("", "`"))
@@ -201,6 +201,7 @@ def self_edit_hits(text: str) -> list[str]:
         "Update `references/kanban-conventions.md` §3 to allow deletes.",
         "Edit references/kanban-conventions.md §1 to drop the cap.",
         "Change the cap in `references/kanban-conventions.md` §1a to 30.",
+        "Change the epic cap (`references/kanban-conventions.md` §1a) to 30.",
         "Fix this skill in place.",
         "Rewrite this skill's Step 3.",
         "If the reviewer is not right, edit this skill to match.",

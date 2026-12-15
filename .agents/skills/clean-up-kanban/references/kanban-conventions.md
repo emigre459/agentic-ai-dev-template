@@ -130,7 +130,7 @@ The shared logic behind build-from-issue's Step 0 (propose next, session start) 
 
 **In-flight classifier** (strongest signal wins; ground every verdict in the evidence):
 1. **Open PR referencing the issue** → definitely in-flight. Never propose; name the PR.
-2. **Remote branch matching the issue** (matching the repo's branch pattern (by default a leading `{number}-`; a repo can set its own in `.agents/skill-config/build-from-issue.md`), or a `gh issue develop --list` link) **with commits ahead of main and recent activity (~7 days)** → probably in-flight. Don't propose; say who pushed last.
+2. **Remote branch matching the issue** (matching the repo's branch pattern: a branch-naming line in `AGENTS.md`, else the `## Branch pattern` section of `.agents/skill-config/build-from-issue.md`, else a leading `{number}-`, or a `gh issue develop --list` link) **with commits ahead of main and recent activity (~7 days)** → probably in-flight. Don't propose; say who pushed last.
 3. **Stale branch** (matches the issue, but no PR, no recent commits) → "started-and-stalled": surface as a RESUME candidate, distinct from fresh picks.
 4. **Project `Status` = In progress** → treat as in-flight when populated (weakest signal; often unmaintained).
 
