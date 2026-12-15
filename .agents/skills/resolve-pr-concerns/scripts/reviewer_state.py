@@ -2057,6 +2057,55 @@ def ACCEPT_ALL(login: str) -> str:
     return "writer"
 
 
+def make_writer_check(
+    repo: str, gh: Callable[[Sequence[str]], Any] | None = None
+) -> WriterCheck:
+    """Return a ``WriterCheck`` backed by GitHub's collaborator-permission API.
+
+    Only the legacy ``permission`` field decides: ``admin`` and ``write`` (which
+    GitHub also reports for the ``maintain`` role) are writers; ``triage`` reads as
+    ``read``. A 404 means the login is no collaborator, so not a writer. Any other
+    failure, or a malformed response, is ``"unverified"`` (fail closed). Answers are
+    cached per login for the life of the returned function.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``.
+    gh : Callable[[Sequence[str]], Any] or None, default None
+        Runs ``gh`` and returns parsed JSON (the module's ``_gh_json`` when None).
+
+    Returns
+    -------
+    WriterCheck
+        Maps a login to ``"writer"``, ``"not_writer"`` or ``"unverified"``.
+    """
+    run = gh or _gh_json
+    cache: dict[str, str] = {}
+
+    def check(login: str) -> str:
+        if login not in cache:
+            cache[login] = _lookup_writer(run, repo, login)
+        return cache[login]
+
+    return check
+
+
+def _lookup_writer(gh: Callable[[Sequence[str]], Any], repo: str, login: str) -> str:
+    try:
+        permission = gh(["api", f"repos/{repo}/collaborators/{login}/permission"])[
+            "permission"
+        ]
+    except subprocess.CalledProcessError as exc:
+        stderr = str(exc.stderr or "")
+        return (
+            "not_writer" if "404" in stderr or "Not Found" in stderr else "unverified"
+        )
+    except (KeyError, TypeError):
+        return "unverified"
+    return "writer" if permission in ("admin", "write") else "not_writer"
+
+
 def disposition_kind(text: str) -> str:
     """Classify a finding's disposition.
 
@@ -3863,7 +3912,14 @@ def collect_state(
     """
     if adapter.kind == "local":
         # Passed at call time so the module's ``_gh_json`` is what runs.
-        return collect_local_state(repo, pr, adapter, caps, gh=_gh_json)
+        return collect_local_state(
+            repo,
+            pr,
+            adapter,
+            caps,
+            gh=_gh_json,
+            writer_check=make_writer_check(repo, gh=_gh_json),
+        )
     owner, name = repo.split("/", 1)
     graph = _gh_json(
         [
