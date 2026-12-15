@@ -828,6 +828,9 @@ def check_external_script_references(skill_dir: Path, body: str) -> None:
 # The name ends at `/`, or at `)`, a backtick or a quote that closes a link or a
 # code span (`[x](../other)`, `` `../other` ``); a path followed by a space, as
 # in `git worktree add ../wt main`, is a command argument, not a pointer.
+# A `../name` that ends at a closer counts only when the span or link opens right
+# before it (`` `../other` ``, `[x](../other)`); a trailing `/` always counts.
+_OPENERS = ("`", "(", '"', "'")
 _PARENT_POINTER_RE = re.compile(
     r"(?:(?<![\w.:/])|(?P<root>\$\{CLAUDE_SKILL_DIR\}/|\$(?:CLAUDE_)?SKILL_DIR/"
     r"|<(?:[\w-]+ )?skill[- ]dir>/|(?<![\w./])\./"
@@ -885,6 +888,13 @@ def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[
     offenders: list[str] = []
     for match in _PARENT_POINTER_RE.finditer(text):
         root, dots, name = match.group("root"), match.group("dots"), match.group("name")
+        closed = not match.group(0).endswith("/")
+        if (
+            closed
+            and not root
+            and text[match.start() - 1 : match.start()] not in _OPENERS
+        ):
+            continue  # `git worktree add ../wt`: an argument closing a span, not a link
         base = source_dir
         if root and root != "./":
             if (

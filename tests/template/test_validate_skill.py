@@ -398,6 +398,8 @@ def test_a_reference_file_may_point_at_its_own_skill_root(tmp_path: Path) -> Non
         "Normalised URLs: https://example.com/a/../b/ resolves to /b/.",
         "Make a sibling worktree with `git worktree add ../wt main`.",
         "Make a sibling worktree with git worktree add ../wt",
+        "Make one with `git worktree add ../wt`.",
+        "Make one with `git worktree add -b x ../repo-wt`.",
         "Put worktrees at `<repo-root>/../worktrees/`.",
         "Run `<this skill dir>/scripts/x.py` from `<the skill-dir>/`.",
         "Share it at `$HOME/../shared/` or `${XDG_DATA_HOME}/../x/`.",
