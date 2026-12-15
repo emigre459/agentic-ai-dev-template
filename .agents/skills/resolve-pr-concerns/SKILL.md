@@ -55,6 +55,7 @@ A called skill is missing when it isn't listed by the harness (or its folder is 
 | `superpowers:systematic-debugging` | Find the root cause before patching. |
 | `superpowers:dispatching-parallel-agents` | Fix serially (Step 4c). |
 | `superpowers:using-git-worktrees` | `git worktree add` (or the harness's native worktree tool). |
+| `superpowers:requesting-code-review` | Run the harness reviewer's rounds with the bundled prompt in `references/reviewers/harness.md`, in a fresh-context subagent. Review the diff yourself only when the harness has no subagent tool, and record that round with `--inline`. |
 | `superpowers:verification-before-completion` | Back every status claim with fresh command output. |
 | `upgrade-deps` | List the foldable dependency PRs for the user and leave them open (recommend installing it). |
 

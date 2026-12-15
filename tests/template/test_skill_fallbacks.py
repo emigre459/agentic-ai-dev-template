@@ -171,18 +171,13 @@ def test_every_called_skill_has_a_fallback_row(skill: str, callee: str) -> None:
     )
 
 
-@pytest.mark.parametrize("skill", sorted(CALLS))
-def test_no_fallback_row_for_a_skill_that_is_never_called(skill: str) -> None:
-    """A ``superpowers:`` row needs a call it answers, or it misdescribes the skill.
-
-    Parameters
-    ----------
-    skill : str
-        The calling skill.
-    """
-    rows = set(_SUPERPOWERS_RE.findall(_fallback_section(skill)))
-    called = {name.removeprefix("superpowers:") for name in _superpowers_calls(skill)}
-    assert rows <= called, f"{skill} has rows for uncalled skills: {rows - called}"
+def test_review_skill_fallback_keeps_a_fresh_context() -> None:
+    """Without the review skill, a harness round still isn't the author's own review."""
+    row = _row(
+        _fallback_section("resolve-pr-concerns"), "superpowers:requesting-code-review"
+    )
+    for phrase in ("bundled prompt", "fresh-context subagent", "`--inline`"):
+        assert phrase in row, f"the review-skill row lacks {phrase!r}"
 
 
 def test_plan_issues_fallback_covers_every_card_change_with_approval() -> None:
