@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import subprocess  # nosec B404 -- only its exception types, nothing is run
+import subprocess  # nosec B404 -- its exception types, and git in a scratch repo
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -159,13 +159,16 @@ def test_an_empty_array_alone_is_a_clean_round(text: str) -> None:
         ("The change looks good to me.", "no findings array"),
         ('{"a": 1}', "no findings array"),
         ("[1, 2]", "no findings array"),
-        (json.dumps([FINDING])[:-5], "no findings array"),
+        (json.dumps([FINDING])[:-5], "malformed"),
         (json.dumps([{"severity": "nit"}]), "exactly the fields"),
         (json.dumps([dict(FINDING, severity="Critical")]), "severity"),
         (f"{json.dumps([FINDING])}\nOtherwise: []", "ambiguous"),
         (f"{json.dumps([FINDING])}\n{json.dumps([OTHER])}", "ambiguous"),
         ("Critical: it drops rows.\n\n[]", "whole reply"),
-        ('[{"severity": "nit",}]\n[]', "whole reply"),
+        ('[{"severity": "nit",}]\n[]', "malformed"),
+        (f'[{{"severity": "blocking",}}]\n{json.dumps([FINDING])}', "malformed"),
+        (f'{json.dumps([FINDING])}\n[\n  {{"severity": "blocking"', "malformed"),
+        (f'{json.dumps([OTHER, "see above"])}\n{json.dumps([FINDING])}', "malformed"),
         ('{"error": "quota", "items": []}', "whole reply"),
     ],
 )
@@ -182,7 +185,14 @@ def _gh(args: Any) -> Any:
     return {"title": "Add paging", "body": "Page size 50"}
 
 
+def _range_git(args: Any) -> str:
+    """Fake git: both ends of the range resolve, and it changes one file."""
+    return "src/a.py" if args[0] == "diff" else "5d6e7f8"
+
+
 def _main(capsys: Any, argv: list[str], **deps: Any) -> tuple[dict[str, Any], int]:
+    if argv[0] != "parse":
+        deps = {"git": _range_git} | deps
     code = harness_review.main(argv, **deps)
     return json.loads(capsys.readouterr().out), code
 
@@ -219,6 +229,69 @@ def test_a_failed_issue_read_fails_the_plan(tmp_path: Path, capsys: Any) -> None
     result, code = _main(capsys, _plan_args(_config(tmp_path)), gh=gh)
     assert code == 1 and result["status"] == "failed"
     assert "not logged in" in result["detail"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [FileNotFoundError(2, "No such file", "gh"), json.JSONDecodeError("bad", "x", 0)],
+    ids=["no gh", "not JSON"],
+)
+def test_an_unreadable_issue_is_not_a_config_error(
+    tmp_path: Path, capsys: Any, error: Exception
+) -> None:
+    def gh(_args: Any) -> Any:
+        raise error
+
+    result, code = _main(capsys, _plan_args(_config(tmp_path)), gh=gh)
+    assert code == 1 and result["status"] == "failed"
+    assert "could not read issue 165" in result["detail"]
+
+
+@pytest.fixture
+def two_commits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Make a real two-commit repo the working directory; return its config."""
+    config = _config(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    who = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
+    who += ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run(["git", "init", "-q"], check=True)
+    for text in ("one", "two"):
+        (tmp_path / "a.txt").write_text(text)
+        subprocess.run(["git", "add", "a.txt"], check=True)
+        subprocess.run(["git", *who, "commit", "-qm", text], check=True)
+    return config
+
+
+def _plan_range(capsys: Any, config: Path, range_: str) -> tuple[dict[str, Any], int]:
+    args = ["plan", "--repo", "o/r", f"--range={range_}", "--issue", "none"]
+    code = harness_review.main([*args, "--config", str(config)])
+    return json.loads(capsys.readouterr().out), code
+
+
+def test_plan_takes_a_range_with_changes(two_commits: Path, capsys: Any) -> None:
+    result, code = _plan_range(capsys, two_commits, "HEAD~1..HEAD")
+    assert code == 0 and "HEAD~1..HEAD" in result["requests"]["prompt"]
+
+
+@pytest.mark.parametrize(
+    ("range_", "why"),
+    [
+        ("..HEAD", "A..B"),
+        ("HEAD~1..", "A..B"),
+        ("HEAD", "A..B"),
+        ("nope..HEAD", "nope"),
+        ("HEAD~1...HEAD", "HEAD~1...HEAD"),
+        ("--output=x..HEAD", "--output=x"),
+        ("HEAD..HEAD", "no changes"),
+    ],
+)
+def test_plan_refuses_a_range_with_nothing_to_review(
+    two_commits: Path, capsys: Any, range_: str, why: str
+) -> None:
+    """A review of an empty diff would come back clean, and the gate would pass."""
+    result, code = _plan_range(capsys, two_commits, range_)
+    assert code == 1 and result["status"] == "failed"
+    assert why in result["detail"]
 
 
 def test_plan_on_a_pr_reviewer_is_a_config_error(tmp_path: Path, capsys: Any) -> None:

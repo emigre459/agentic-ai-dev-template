@@ -225,6 +225,10 @@ clean round **only** when it was actually present in the output.
 A `failed` round is never recorded as clean. The agent reports it, and either retries,
 falls to the next engine in the try order (saying so in chat), or stops and asks.
 
+Found in review of the build: a malformed findings array fails the whole reply even
+beside a valid one, and `plan` / `run-cli` fail on a range that lacks an end, doesn't
+resolve or holds no changes (its review would come back clean).
+
 ### Recording: `local_review.py --record ... --engine <engine>`
 
 - `--engine` values: `cli:<argv0>` (e.g. `cli:codex`), `skill:<name>`, `prompt`,

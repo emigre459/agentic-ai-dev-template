@@ -127,7 +127,7 @@ python3 <skill-dir>/scripts/harness_review.py parse <reply-file>
 
 - `reviewed` (exit 0): `findings` are valid. Go on to step 4 of the round.
 - `failed` (1): the reply isn't a review: it is empty, it holds no findings array or
-  two different ones, a finding is malformed, or it holds an empty array beside other
+  two different ones, an array or a finding is malformed, or it holds an empty array beside other
   text (which may be findings written as prose). `detail` says which. **A failed round
   is not a clean round: never record a failed round**, and never rewrite the reply
   into an array yourself. Tell the user in chat which engine failed and why, then use
@@ -135,7 +135,8 @@ python3 <skill-dir>/scripts/harness_review.py parse <reply-file>
   and ask the user.
 
 `plan` can also print `failed` (the issue couldn't be read: fix that, don't pass
-`none` instead) and `config_error` (64: `detail` names the key to fix).
+`none` instead; or the range is missing an end, doesn't resolve or holds no changes,
+so a review of it would come back clean) and `config_error` (64: `detail` names the key to fix).
 
 ## The reviewer prompt
 

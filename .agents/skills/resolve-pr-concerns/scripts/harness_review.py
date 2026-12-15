@@ -14,8 +14,9 @@ status:
 - ``reviewed`` (0, ``parse``): ``findings``, validated, with no dispositions yet. The
   agent checks each one, adds its ``disposition`` and records the round with
   ``local_review.py --record``.
-- ``failed`` (1): the reply holds no usable findings array, or the issue couldn't be
-  read; ``detail`` says why. A failed round is never a clean one: don't record it.
+- ``failed`` (1): the reply holds no usable findings array, the issue couldn't be
+  read, or the range holds no changes to review; ``detail`` says why. A
+  failed round is never a clean one: don't record it.
 - ``config_error`` (64): the reviewer config is wrong, or its active reviewer isn't a
   local adapter.
 """
@@ -25,7 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess  # nosec B404 -- only CalledProcessError; gh runs in reviewer_state
+import subprocess  # nosec B404 -- git with a fixed argv; gh runs in reviewer_state
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -50,6 +51,21 @@ _INSTRUCTIONS, _BRIEF = "Review instructions", "Skill brief"
 _RULES, _CONTRACT = "Ground rules", "Output contract"
 #: A reply that is only a fenced block: its content is the reply.
 _FENCED_RE = re.compile(r"```\w*\n(.*?)\n?```", re.DOTALL)
+#: The start of an array of objects, whether or not the rest of it is valid JSON.
+_OBJECTS_RE = re.compile(r"\[\s*\{")
+
+Git = Callable[[Sequence[str]], str]
+
+
+class RoundInputError(Exception):
+    """The round's range or issue can't be used, so there is nothing to review yet."""
+
+
+def _git(args: Sequence[str]) -> str:
+    done = subprocess.run(  # nosec B603 B607 -- fixed git argv, no shell
+        ["git", *args], capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
 
 
 def prompt_blocks(text: str) -> dict[str, str]:
@@ -153,18 +169,24 @@ def extract_findings(text: str) -> list[dict[str, Any]]:
     ------
     ValueError
         If there is no findings array, more than one different array, a malformed
-        finding, or an empty array beside other text.
+        array or finding, or an empty array beside other text.
     """
+    malformed = "a findings array in the reply is malformed"
     arrays: list[list[dict[str, Any]]] = []
     decoder = json.JSONDecoder()
     at = text.find("[")
     while at != -1:
         try:
             value, end = decoder.raw_decode(text, at)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            if _OBJECTS_RE.match(text, at):
+                raise ValueError(f"{malformed}: {exc}") from exc
             end = at + 1
         else:
-            if all(isinstance(item, dict) for item in value) and value not in arrays:
+            objects = [isinstance(item, dict) for item in value]
+            if any(objects) and not all(objects):
+                raise ValueError(f"{malformed}: not every item is an object")
+            if all(objects) and value not in arrays:
                 arrays.append(value)
         at = text.find("[", end)
     if not arrays:
@@ -224,19 +246,49 @@ def _stderr(exc: subprocess.CalledProcessError) -> str:
     return str(exc.stderr or "").strip()[-500:]
 
 
-def _plan(args: argparse.Namespace, gh: Callable[[Sequence[str]], Any]) -> Any:
+def _check_range(range_: str, git: Git) -> None:
+    """Refuse a range with nothing to review: its review would come back clean."""
+    start, _, end = range_.partition("..")
+    if not start or not end:
+        raise RoundInputError(f"--range must be A..B with both ends, not {range_!r}")
+    try:
+        for rev in (start, end):
+            git(["rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"])
+        changed = git(["diff", "--name-only", range_, "--"])
+    except subprocess.CalledProcessError as exc:
+        raise RoundInputError(
+            f"could not read the range {range_}: {_stderr(exc)}"
+        ) from exc
+    except OSError as exc:
+        raise RoundInputError(f"could not read the range {range_}: {exc}") from exc
+    if not changed:
+        raise RoundInputError(f"the range {range_} holds no changes to review")
+
+
+def _read_issue(args: argparse.Namespace, gh: Callable[[Sequence[str]], Any]) -> str:
+    """Return the issue's text; a failed read is never a config error."""
+    try:
+        return fetch_issue(args.issue, args.repo, gh)
+    except subprocess.CalledProcessError as exc:
+        why = _stderr(exc)
+    except (OSError, json.JSONDecodeError) as exc:
+        why = str(exc)
+    raise RoundInputError(f"could not read issue {args.issue}: {why}")
+
+
+def _plan(
+    args: argparse.Namespace, gh: Callable[[Sequence[str]], Any], git: Git
+) -> Any:
     """Return the ``plan`` result: the configured engines and their requests."""
     try:
         adapter = _load_local(args.config)
-        issue = fetch_issue(args.issue, args.repo, gh)
+        _check_range(args.range, git)
+        issue = _read_issue(args, gh)
         requests = build_requests(
             adapter, range_=args.range, issue=issue, config_path=args.config
         )
-    except subprocess.CalledProcessError as exc:
-        return {
-            "status": "failed",
-            "detail": f"could not read issue {args.issue}: {_stderr(exc)}",
-        }
+    except RoundInputError as exc:
+        return {"status": "failed", "detail": str(exc)}
     except (FileNotFoundError, ValueError) as exc:
         return {"status": "config_error", "detail": str(exc)}
     skill = adapter.review_skill
@@ -260,6 +312,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     gh: Callable[[Sequence[str]], Any] = _gh_json,
+    git: Git = _git,
 ) -> int:
     """Run one subcommand and print its result as JSON.
 
@@ -269,6 +322,8 @@ def main(
         Command-line arguments, or ``None`` for ``sys.argv``.
     gh : Callable
         Runs ``gh`` and returns its parsed JSON (injected by the tests).
+    git : Git
+        Runs ``git`` and returns its output (injected by the tests).
 
     Returns
     -------
@@ -285,7 +340,7 @@ def main(
     parse = commands.add_parser("parse", help="read a reviewer's raw reply")
     parse.add_argument("reply", type=Path, help="a file holding the raw reply")
     args = parser.parse_args(argv)
-    result = _plan(args, gh) if args.command == "plan" else _parse(args)
+    result = _plan(args, gh, git) if args.command == "plan" else _parse(args)
     print(json.dumps(result, indent=2))
     return EXIT_CODES[result["status"]]
 
