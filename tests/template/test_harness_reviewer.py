@@ -768,3 +768,29 @@ def test_collect_and_evaluate_passes_a_local_adapter_through_the_agent_path(
     )
     report = merge_gate.collect_and_evaluate("o/r", 7)
     assert f"1 {NAME} finding(s) unanswered on the current head" in report["blockers"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"open": None},
+        {"open": "1"},
+        {"open": True},
+        {"open": 2, "findings": 1},
+        {"findings": -1},
+        {"final": "yes"},
+    ],
+    ids=["missing-open", "str-open", "bool-open", "open-gt-findings", "neg", "final"],
+)
+def test_a_malformed_final_record_does_not_count(
+    tmp_path: Path, bad: dict[str, Any]
+) -> None:
+    comment = _final_comment(0)
+    record = marker_of(comment["body"])
+    record.update(bad)
+    record = {k: v for k, v in record.items() if not (k == "open" and v is None)}
+    comment["body"] = reviewer_state.local_review_marker(record)
+    s = _state(tmp_path, [comment])
+    assert s["verdict"] == "none" and s["local_review"]["head_final"] is None
+    status, text = review_gate.gate_status(s)
+    assert status == "failure" and "no final round" in text

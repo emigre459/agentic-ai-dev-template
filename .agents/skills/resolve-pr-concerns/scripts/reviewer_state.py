@@ -2138,6 +2138,21 @@ def validate_findings(raw: Any) -> list[dict[str, Any]]:
     return findings
 
 
+def _well_formed_round(record: Mapping[str, Any]) -> bool:
+    """Whether a record's ``final``, ``findings`` and ``open`` can be trusted.
+
+    A malformed record is not a round (the gate then fails closed with "no final
+    round"): ``final`` must be a bool, ``findings`` and ``open`` non-negative ints
+    (a bool is not one), and ``open`` can't exceed ``findings``.
+    """
+    counts = [record.get("findings"), record.get("open")]
+    return (
+        isinstance(record.get("final"), bool)
+        and all(type(n) is int and n >= 0 for n in counts)
+        and counts[1] <= counts[0]
+    )
+
+
 def agent_round_records(
     comments: Iterable[Mapping[str, Any]],
     adapter: ReviewerAdapter,
@@ -2145,8 +2160,8 @@ def agent_round_records(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Return the rounds an agent recorded that count, and who couldn't be verified.
 
-    A record counts when its marker parses, names this adapter, and its comment's
-    author is a writer per ``writer_check`` (looked up once per login).
+    A record counts when its marker parses, names this adapter, is well formed
+    (``_well_formed_round``), and its comment's author is a writer per ``writer_check`` (looked up once per login).
 
     Parameters
     ----------
@@ -2177,6 +2192,7 @@ def agent_round_records(
             isinstance(record, dict)
             and isinstance(record.get("head"), str)
             and record.get("reviewer") == adapter.key
+            and _well_formed_round(record)
         ):
             continue
         login = str((comment.get("user") or {}).get("login") or "")
@@ -3784,7 +3800,7 @@ def collect_local_state(
     if head_final is None:
         verdict = "none"
     else:
-        verdict = "findings" if (head_final["open"] or 0) > 0 else "pass"
+        verdict = "findings" if head_final["open"] > 0 else "pass"
     return {
         "head_sha": head_sha,
         "merge_state_status": pull["mergeStateStatus"],

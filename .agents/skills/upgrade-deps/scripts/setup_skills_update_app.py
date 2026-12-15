@@ -1456,9 +1456,7 @@ def _run(args: argparse.Namespace) -> None:
             )
         else:
             where = repo
-        done.append(
-            f"Set {CLIENT_ID_VAR} and {APP_PEM_VAR} on {where}."
-        )
+        done.append(f"Set {CLIENT_ID_VAR} and {APP_PEM_VAR} on {where}.")
     install = f"https://github.com/apps/{slug}/installations/new"
     check = (
         'run "skills update" by hand from the Actions tab '
