@@ -2073,9 +2073,9 @@ def make_writer_check(
 
     Only the legacy ``permission`` field decides: ``admin`` and ``write`` (which
     GitHub also reports for the ``maintain`` role) are writers; ``triage`` reads as
-    ``read``. A 404 means the login is no collaborator, so not a writer. Any other
-    failure, or a malformed response, is ``"unverified"`` (fail closed). Answers are
-    cached per login for the life of the returned function.
+    ``read``. Any ``gh`` failure (a 404 included) or a malformed response is
+    ``"unverified"`` (fail closed); a 200 whose ``permission`` is not admin/write is
+    ``"not_writer"``. Answers are cached per login for the life of the returned function.
 
     Parameters
     ----------
@@ -2101,6 +2101,7 @@ def make_writer_check(
 
 
 def _lookup_writer(gh: Callable[[Sequence[str]], Any], repo: str, login: str) -> str:
+    """Return one login's verdict from the permission endpoint, failing closed."""
     try:
         permission = gh(["api", f"repos/{repo}/collaborators/{login}/permission"])[
             "permission"
