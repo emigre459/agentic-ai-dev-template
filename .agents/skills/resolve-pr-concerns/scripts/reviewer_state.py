@@ -117,7 +117,8 @@ class NoActiveReviewer(Exception):
     """The config sets ``"active": null``: the repo has no PR reviewer.
 
     Deliberately not a ``ValueError``: callers report a bad config as a usage error,
-    while no reviewer is a supported setup (resolve-pr-concerns Step 1b).
+    while no reviewer is a supported setup (resolve-pr-concerns, "The configured
+    reviewer").
     """
 
 

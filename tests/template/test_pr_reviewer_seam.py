@@ -359,6 +359,23 @@ def test_seam_files_do_not_name_a_vendor(path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("path", [_SKILL, _RULE], ids=lambda p: p.name)
+def test_step_1b_pre_pass_is_gone(path: Path) -> None:
+    """The harness reviewer replaced the optional Step 1b pre-pass (#164).
+
+    ``"active": null`` now means no automated review at all; the prose points to
+    the ``harness`` adapter instead of a pre-pass.
+    """
+    hits = [
+        f"{lineno}: {line.strip()}"
+        for lineno, line in enumerate(path.read_text().splitlines(), start=1)
+        if re.search(r"Step 1b|pre-pass", line, re.IGNORECASE)
+    ]
+    assert not hits, f"{path.name} still points at the Step 1b pre-pass:\n" + (
+        "\n".join(hits)
+    )
+
+
 def test_old_vendor_named_rule_is_gone() -> None:
     old = "bugbot-auto-review"
     assert not (_RULE.parent / f"{old}.md").exists()
@@ -852,3 +869,27 @@ def test_the_harness_notes_cover_recording_and_the_gate() -> None:
         "not_configured",
     ):
         assert f"`{status}`" in text, status
+
+
+def test_the_skill_routes_a_local_adapter_to_the_harness_rounds() -> None:
+    text = _flat(_SKILL)
+    section = _section(text, "### Harness review rounds")
+    assert "references/reviewers/harness.md" in section
+    assert "--record" in section and "--final" in section
+    assert "head_final" in section
+    step7 = _section(text, "## Step 7:")
+    assert 'local_review.kind == "local"' in step7
+    assert "head_final.open" in step7
+    # "active": null is no review at all, and the prose points to the harness.
+    configured = _section(text, "## The configured reviewer")
+    assert "no automated review at all" in configured
+    assert "`harness`" in configured
+
+
+def test_the_rule_and_readme_state_who_needs_a_recorded_round() -> None:
+    """Requiring review-gate with harness gates every PR on a writer's round."""
+    for path in (_RULE, _REPO / "README.md"):
+        text = _flat(path)
+        assert '"active": "harness"' in text, path.name
+        assert "Dependabot" in text, path.name
+        assert "writer's agent" in text, path.name

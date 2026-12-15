@@ -152,11 +152,16 @@ THEN run, in order:
   on organization-owned repos (public, or private on Enterprise Cloud); on any
   other repo the script prints a "no merge queue" notice, skips the rule, and PRs
   merge directly as before.
-- Tell the user the template ships with **no automated PR reviewer active**
-  (`"active": null` in `.github/pr-reviewer.json`), so the agent skills fall
-  back to a local subagent review and never post reviewer trigger comments. If
-  the new repo has a reviewer subscription, enable it — it is configured
-  per-repo, not inherited from the template:
+- Tell the user the template ships with the **harness reviewer** active
+  (`"active": "harness"` in `.github/pr-reviewer.json`): the coding agent reviews
+  each PR with its own fresh-context subagents and records every round on the PR
+  (`.agents/skills/resolve-pr-concerns/references/reviewers/harness.md`), with no
+  reviewer app and no trigger comments. Once `review-gate` is a required check,
+  every PR needs a round recorded by a writer's agent: Dependabot and Renovate PRs,
+  PRs a GitHub App opens outside the skills-update lane, and PRs pushed without an
+  agent stay red until a writer's agent records one. If the new repo has a reviewer
+  subscription, switch to it — it is configured per-repo, not inherited from the
+  template:
     1. Install the reviewer's GitHub App on the repo and enable the repo on the
        vendor's side. For Cursor Bugbot: approve the Cursor app
        (https://github.com/apps/cursor/installations), then enable the repo at
@@ -166,9 +171,9 @@ THEN run, in order:
        `.agents/skills/resolve-pr-concerns/references/reviewers/coderabbit.md`.
     2. Set `"active"` in `.github/pr-reviewer.json` to that adapter's key
        (`"bugbot"` or `"coderabbit"`).
-  Once reviews arrive, the user can add the vendor-neutral `review-gate` status
-  to the `main` ruleset's required checks — never the reviewer's own check (see
-  `.agents/skills/resolve-pr-concerns/references/reviewers/`).
+  With either reviewer, once reviews arrive, the user can add the vendor-neutral
+  `review-gate` status to the `main` ruleset's required checks — never a reviewer
+  app's own check (see `.agents/skills/resolve-pr-concerns/references/reviewers/`).
 
 Do not use implicit GitHub repository detection for any mutation. Do not invent
 settings, skip confirmation prompts, or continue after a preflight failure.
