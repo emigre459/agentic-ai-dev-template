@@ -208,7 +208,9 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
         "final review not run",
         "unresolved review thread",
         "awaiting resolution",
-        "mergeStateStatus` first",
+        "`gh pr view --json mergeable,mergeStateStatus` first",
+        "`CONFLICTING` or `DIRTY`",
+        "`UNKNOWN`",
         "no checks reported",
         "when a reviewer is active, `review-gate`",
         'with `"active": null`, a posted `review-gate` is the code-owner half',
@@ -217,6 +219,9 @@ def test_merge_ready_fallback_stops_short_with_an_active_reviewer(skill: str) ->
         "no final round is recorded on the head",
     ):
         assert phrase in row, f"{skill}'s `resolve-pr-concerns` row lacks {phrase!r}"
+    # CONFLICTING is a `mergeable` value; `mergeStateStatus` says DIRTY, so a read of
+    # that field alone must not be what the conflict check looks at.
+    assert "--json mergeStateStatus`" not in row
 
 
 def test_build_from_issue_fallback_uses_the_repos_branch_pattern() -> None:

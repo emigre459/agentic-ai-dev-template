@@ -848,6 +848,9 @@ _SKILLS_FOLDER_RE = re.compile(
 _NAMED_SKILL_DIR_RE = re.compile(
     r"<(?!(?:this|the|your|its|own) )([A-Za-z0-9][\w-]*) skill[ -]dir>"
 )
+# Every skill's own folders: `../scripts/x.py` in a references file means this skill's,
+# even when the folder is missing (that is a broken path, not a cross-skill pointer).
+_OWN_FOLDERS = frozenset({"assets", "references", "scripts"})
 # A web URL: a path inside one points at another project, not a local folder.
 _URL_RE = re.compile(r"https?://[^\s)\]>`'\"]+")
 
@@ -857,7 +860,9 @@ def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[
 
     Three shapes count. A ``../<name>/`` path that leaves ``skill_dir`` (or
     ``../<name>`` closing a link or code span): at a path start it is read
-    against ``source_dir`` (as is ``./../<name>/``);
+    against ``source_dir`` (as is ``./../<name>/``), and from a ``references/``
+    file also against ``skill_dir`` when nothing in the skill is at that path:
+    ``../other/SKILL.md`` there means a sibling skill, written from the root;
     after a skill-root prefix (``${CLAUDE_SKILL_DIR}/``, ``$SKILL_DIR/``,
     ``<skill-dir>/``, ``.agents/skills/<own name>/``) the prefix is dropped and
     it is read against ``skill_dir``. A ``skills/<name>`` folder naming another
@@ -903,7 +908,14 @@ def _cross_skill_pointers(skill_dir: Path, source_dir: Path, text: str) -> list[
             ):
                 continue  # another skill's folder: the skills/<name> scan reports it
             base = skill_dir
-        if not _lexically_inside(skill_dir, os.path.join(base, dots + name)):
+        target = os.path.join(base, dots + name)
+        if (
+            base != skill_dir
+            and name not in _OWN_FOLDERS
+            and not os.path.exists(target)
+        ):
+            target = os.path.join(skill_dir, dots + name)
+        if not _lexically_inside(skill_dir, target):
             offenders.append(f"{root or ''}{dots}{name}/ (leaves the skill folder)")
     for match in _SKILLS_FOLDER_RE.finditer(text):
         name = match.group(1).rstrip(".,;:")
@@ -927,7 +939,7 @@ def check_cross_skill_pointers(skill_dir: Path, body: str, fm: dict[str, str]) -
     version. Scanned text is the ``SKILL.md`` body, the ``allowed-tools``
     frontmatter value and every ``.md`` file under ``references/`` (each read
     against its own directory, so ``references/x.md`` may point at
-    ``../SKILL.md``). See ``_cross_skill_pointers`` for what counts.
+    ``../SKILL.md`` and at any folder the skill has). See ``_cross_skill_pointers`` for what counts.
 
     Parameters
     ----------

@@ -390,6 +390,46 @@ def test_a_reference_file_may_point_at_its_own_skill_root(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(
+    ("rel", "pointer"),
+    [
+        ("references/notes.md", "`../other/SKILL.md`"),
+        ("references/notes.md", "[x](../other)"),
+        ("references/notes.md", "`./../other/SKILL.md`"),
+        ("references/deep/notes.md", "`../other/SKILL.md`"),
+        ("references/deep/notes.md", "`../../other/SKILL.md`"),
+    ],
+)
+def test_a_reference_file_pointing_at_a_sibling_skill_fails(
+    tmp_path: Path, rel: str, pointer: str
+) -> None:
+    """Written as if from the skill root, it only looks inside when read from the file."""
+    skill = make_skill(
+        tmp_path, "my-skill", f"See `{rel}`.", {rel: f"The steps are in {pointer}.\n"}
+    )
+    code, results = run_validator(skill, tmp_path)
+    assert code == 1, pointer
+    assert levels(results, POINTER_CHECK) == ["FAIL"], pointer
+    message = next(r["message"] for r in results if r["check"] == POINTER_CHECK)
+    assert f"{rel}: " in message and "other" in message
+
+
+def test_a_reference_file_may_point_at_a_folder_its_skill_has(tmp_path: Path) -> None:
+    skill = make_skill(
+        tmp_path,
+        "my-skill",
+        "See `references/notes.md` and `references/deep/more.md`.",
+        {
+            "references/notes.md": "The sample is `../examples/a.md`.\n",
+            "references/deep/more.md": "Back to `../notes.md`, `../../examples/`.\n",
+            "examples/a.md": "A sample.\n",
+        },
+    )
+    code, results = run_validator(skill, tmp_path)
+    assert code == 0, results
+    assert levels(results, POINTER_CHECK) == ["PASS"]
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "Run `gh api repos/o/r/issues/{old}/sub_issue` and `gh api .../issues/{old}/sub_issue`.",

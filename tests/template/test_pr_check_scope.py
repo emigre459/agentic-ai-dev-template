@@ -74,8 +74,11 @@ def test_rule_names_its_wait_and_lock_helpers() -> None:
     )
     assert "single_flight.py" in text
     flat = " ".join(text.split())
-    # A conflicting PR runs no CI, so a bare wait would never end.
-    assert "`gh pr view --json mergeStateStatus` (a `CONFLICTING` PR runs no CI" in flat
+    # A conflicting PR runs no CI, so a bare wait would never end. GitHub reports the
+    # conflict as `mergeable` CONFLICTING and as `mergeStateStatus` DIRTY.
+    assert "`gh pr view --json mergeable,mergeStateStatus`" in flat
+    assert "`CONFLICTING` or `DIRTY`" in flat
+    assert "`UNKNOWN`" in flat
     assert "not green" in flat
 
 
