@@ -1,6 +1,7 @@
 ---
 name: build-from-issue
 description: Use when building a feature from a GitHub issue linked to the current branch — or with NO issue at all (Step 0 proposes the next card from the board's ready set, in-flight branches/PRs, and assignees). Orchestrates the full chain — brainstorming → spec/plan → subagent-driven (or manual) TDD execution → E2E → acceptance-criteria audit → finalize → PR follow-up. Triggers on /build-from-issue, "build this issue", "implement the issue", or "work the issue on this branch".
+allowed-tools: Bash(python3 .agents/skills/build-from-issue/scripts/single_flight.py suite -- make pr_check)
 ---
 
 # Build From Issue

@@ -1,6 +1,7 @@
 ---
 name: resolve-pr-concerns
 description: Use whenever there is an open PR on the current branch and the user wants to drive it to merge-ready. Triggers on /resolve-pr-concerns, "address PR comments", "check PR feedback", "any reviewer findings?", "are we ready to merge?", "what's left on the PR?". Also invoke automatically as the wrap-up step after pushing changes that opened or updated a PR — reviewing bot feedback (the configured PR reviewer from .github/pr-reviewer.json, GitHub Copilot review, etc.), inline reviewer comments (humans), and any dependabot/Renovate/CI dependency PRs that could fold in.
+allowed-tools: Bash(python3 .agents/skills/resolve-pr-concerns/scripts/single_flight.py suite -- make pr_check)
 ---
 
 # Resolve PR Concerns

@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
 _SKILLS = ".agents/skills"
@@ -43,3 +44,29 @@ def test_single_flight_lock_does_not_depend_on_script_location() -> None:
     """The lock must behave the same wherever a skill keeps its copy."""
     source = (_REPO / COPY_GROUPS["single-flight"][0]).read_text()
     assert "__file__" not in source
+
+
+def _frontmatter(skill: str) -> dict[str, object]:
+    lines = (_REPO / _SKILLS / skill / "SKILL.md").read_text().splitlines()
+    end = lines.index("---", 1)
+    return yaml.safe_load("\n".join(lines[1:end]))
+
+
+@pytest.mark.parametrize(
+    "copy",
+    COPY_GROUPS["single-flight"],
+    ids=[path.split("/")[2] for path in COPY_GROUPS["single-flight"]],
+)
+def test_each_lock_copy_is_pre_approved_by_its_skill(copy: str) -> None:
+    """A skill pre-approves the exact command that runs its own lock copy.
+
+    A downstream repo's ``.claude/settings.json`` is its own and doesn't change
+    with a skills bump, so a skill that starts running a new copy would prompt
+    there. Each skill therefore carries the anchored command in ``allowed-tools``
+    (never a ``*single_flight.py`` wildcard, which would allow a planted script).
+    """
+    skill = copy.split("/")[2]
+    allowed = str(_frontmatter(skill).get("allowed-tools", ""))
+    expected = f"Bash(python3 {copy} suite -- make pr_check)"
+    assert expected in allowed, f"add {expected!r} to {skill}'s allowed-tools"
+    assert "*single_flight.py" not in allowed
