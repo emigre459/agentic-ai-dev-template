@@ -284,8 +284,9 @@ def _agent_state(tmp_path: Path, comments: list[dict[str, Any]]) -> dict[str, An
     return state
 
 
-def _adapter(tmp_path: Path) -> Any:
-    return load(tmp_path, {"kind": "local", "display_name": "Harness reviewer"})
+def _adapter(tmp_path: Path, **keys: Any) -> Any:
+    entry = {"kind": "local", "display_name": "Harness reviewer", **keys}
+    return load(tmp_path, entry)
 
 
 def _rec(
@@ -363,6 +364,7 @@ def test_a_final_round_is_recorded_with_its_counts(tmp_path: Path) -> None:
         "findings": 2,
         "open": 1,
         "fresh_context": True,
+        "engine": "prompt",
     }
     assert "Harness reviewer" in fake.posted[0] and "final round" in fake.posted[0]
     assert "2 finding(s), 1 unanswered" in fake.posted[0]
@@ -660,6 +662,70 @@ def test_an_unverified_author_is_excluded_and_listed(tmp_path: Path) -> None:
     )
     assert state["head_final"] is None and state["final_rounds"] == 0
     assert state["unverified_authors"] == ["flaky"]
+
+
+# --- The engine a round ran through (#165) --------------------------------------
+
+
+def _rec_engine(tmp_path: Path, skill: Any, **engine: str) -> str:
+    fake = _Fake()
+    _, code = local_review.record(
+        "o/r",
+        7,
+        _adapter(tmp_path, review_skill=skill),
+        RoundCaps(),
+        fake.deps(),
+        "[]",
+        final=True,
+        inline=False,
+        **engine,
+    )
+    assert code == 0
+    return fake.posted[0]
+
+
+def test_the_record_names_its_engine(tmp_path: Path) -> None:
+    body = _rec_engine(tmp_path, _SKILL, engine="cli:codex")
+    assert marker_of(body)["engine"] == "cli:codex"
+    assert "via `cli:codex`" in body
+    assert "did not run" not in body
+
+
+def test_the_engine_defaults_to_the_prompt(tmp_path: Path) -> None:
+    body = _rec_engine(tmp_path, None)
+    assert marker_of(body)["engine"] == "prompt"
+    assert "via `prompt`" in body and "did not run" not in body
+
+
+def test_a_prompt_round_says_the_configured_skill_did_not_run(tmp_path: Path) -> None:
+    body = _rec_engine(tmp_path, _SKILL, engine="prompt")
+    assert "(configured skill `s:review` did not run)" in body
+    assert "did not run" not in _rec_engine(tmp_path, _SKILL, engine="skill:s:review")
+
+
+def _record_args(tmp_path: Path, *extra: str) -> list[str]:
+    config = _write(tmp_path, {"h": {"kind": "local", "display_name": "H"}})
+    return ["--repo", "o/r", "--pr", "7", "--config", str(config), *extra]
+
+
+@pytest.mark.parametrize(
+    "engine", ["codex", "cli:", "skill:", "cli:a b", "cli:a`b", ""]
+)
+def test_a_malformed_engine_is_a_usage_error(
+    tmp_path: Path, capsys: Any, engine: str
+) -> None:
+    findings = tmp_path / "f.json"
+    findings.write_text("[]")
+    args = _record_args(tmp_path, "--record", str(findings), "--engine", engine)
+    assert local_review.main(args) == 64
+    assert "--engine" in capsys.readouterr().err
+
+
+def test_an_engine_without_a_record_is_a_usage_error(
+    tmp_path: Path, capsys: Any
+) -> None:
+    assert local_review.main(_record_args(tmp_path, "--engine", "prompt")) == 64
+    assert "need --record" in capsys.readouterr().err
 
 
 # --- State for a local adapter --------------------------------------------------

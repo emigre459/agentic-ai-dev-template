@@ -825,6 +825,9 @@ LOCAL_CONFIG_NAME = "pr-reviewer.local.json"
 #: What a fallback prompt must leave for the round to fill in.
 PROMPT_PLACEHOLDERS = ("{range}", "{issue}")
 _HTTPS_RE = re.compile(r"https://\S+")
+#: A skill or CLI name, as a round record's ``engine`` may carry it: it goes into an
+#: HTML comment and a code span, so nothing that could close either.
+ENGINE_NAME = r"[\w.:/@+-]+"
 
 
 def _load_review_skill(path: Path, key: str, value: Any) -> ReviewSkill | None:
@@ -855,13 +858,14 @@ def _load_review_skill(path: Path, key: str, value: Any) -> ReviewSkill | None:
         name, url = value["name"], value["install_url"]
         if (
             isinstance(name, str)
-            and re.fullmatch(r"\S+", name)
+            and re.fullmatch(ENGINE_NAME, name)
             and (url is None or (isinstance(url, str) and _HTTPS_RE.fullmatch(url)))
         ):
             return ReviewSkill(name, url)
     raise ValueError(
         f"{path}: reviewers.{key}.review_skill must be null or "
-        '{"name": "<skill, no spaces>", "install_url": "https://..." or null}.'
+        '{"name": "<skill>", "install_url": "https://..." or null}, with a name made '
+        "of letters, digits and . : / @ + - _ only."
     )
 
 
