@@ -359,6 +359,137 @@ def test_parse_of_a_missing_file_is_a_failed_round(tmp_path: Path, capsys: Any) 
     assert code == 1 and "nope.txt" in result["detail"]
 
 
+# --- The per-developer CLI setting ----------------------------------------------
+
+CLI = {"command": ["codex", "exec", "-"]}
+
+
+def _local(config: Path, body: Any) -> Path:
+    path = config.with_name("pr-reviewer.local.json")
+    path.write_text(body if isinstance(body, str) else json.dumps(body))
+    return path
+
+
+def _git(main: Path | None = None, tracked: bool = False) -> Any:
+    """Fake git: whether the local file is tracked, and where the main checkout is."""
+
+    def git(args: Any) -> str:
+        if args[0] == "diff" or "--verify" in args:
+            return _range_git(args)
+        if "ls-files" in args and tracked:
+            return "pr-reviewer.local.json"
+        if "rev-parse" in args and main is not None:
+            return str(main / ".git")
+        raise subprocess.CalledProcessError(1, ["git"])
+
+    return git
+
+
+def _cli(config: Path, git: Any = None) -> Any:
+    adapter = reviewer_state.load_reviewer(config)
+    return harness_review.load_local_cli(config, adapter, git=git or _git())
+
+
+def test_no_local_file_means_no_cli(tmp_path: Path) -> None:
+    assert _cli(_config(tmp_path)) is None
+
+
+def test_a_local_file_names_the_cli(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    _local(config, {"reviewers": {"h": {"cli": CLI}}})
+    assert _cli(config) == harness_review.CliSpec(("codex", "exec", "-"), 900, False)
+
+
+def test_a_local_file_sets_the_timeout_and_the_skill(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    cli = CLI | {"timeout_seconds": 60, "skill": True}
+    _local(config, {"reviewers": {"h": {"cli": cli}}})
+    spec = _cli(config)
+    assert (spec.timeout_seconds, spec.skill) == (60, True)
+
+
+def test_a_worktree_uses_the_main_checkouts_local_file(tmp_path: Path) -> None:
+    """The file is gitignored, so a new worktree never has a copy of its own."""
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    main.mkdir()
+    tree.mkdir()
+    _local(_config(main), {"reviewers": {"h": {"cli": CLI}}})
+    config = _config(tree)
+    assert _cli(config, _git(main)).command == ("codex", "exec", "-")
+    own = {"command": ["claude", "-p"]}
+    _local(config, {"reviewers": {"h": {"cli": own}}})
+    assert _cli(config, _git(main)).command == ("claude", "-p")
+
+
+@pytest.mark.parametrize(
+    ("body", "where"),
+    [
+        ("{", "not valid JSON"),
+        ([], "must be an object"),
+        ({"active": "x"}, "active"),
+        ({"review_rounds": {}}, "review_rounds"),
+        ({"reviewers": {"other": {"cli": CLI}}}, r"reviewers\.other"),
+        ({"reviewers": {"h": {"display_name": "x"}}}, r"reviewers\.h\.display_name"),
+        ({"reviewers": {"h": {"review_skill": None}}}, r"reviewers\.h\.review_skill"),
+        ({"reviewers": {"h": {"cli": {}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": []}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": ["a", ""]}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": "codex"}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": {"command": ["a b"]}}}}, r"cli\.command"),
+        ({"reviewers": {"h": {"cli": CLI | {"timeout_seconds": 0}}}}, "timeout"),
+        ({"reviewers": {"h": {"cli": CLI | {"timeout_seconds": True}}}}, "timeout"),
+        ({"reviewers": {"h": {"cli": CLI | {"skill": "yes"}}}}, r"cli\.skill"),
+        ({"reviewers": {"h": {"cli": CLI | {"model": "x"}}}}, r"cli\.model"),
+    ],
+)
+def test_a_bad_local_file_is_rejected(tmp_path: Path, body: Any, where: str) -> None:
+    """Only the CLI is per-developer: CI's gate never sees this file."""
+    config = _config(tmp_path)
+    _local(config, body)
+    with pytest.raises(ValueError, match=where):
+        _cli(config)
+
+
+def test_a_committed_local_file_is_refused(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    _local(config, {"reviewers": {"h": {"cli": CLI}}})
+    with pytest.raises(ValueError, match="git rm --cached"):
+        _cli(config, _git(tracked=True))
+
+
+def test_the_template_gitignores_the_local_file() -> None:
+    lines = (_ROOT / ".gitignore").read_text().splitlines()
+    assert ".github/pr-reviewer.local.json" in lines
+
+
+@pytest.mark.parametrize(
+    ("skill", "cli_skill", "engine"),
+    [(SKILL, True, "skill"), (SKILL, False, "prompt"), (None, True, "prompt")],
+)
+def test_plan_gives_the_cli_its_request(
+    tmp_path: Path, capsys: Any, skill: Any, cli_skill: bool, engine: str
+) -> None:
+    """A CLI gets the prompt unless its developer says it can run the skill."""
+    config = _config(tmp_path, review_skill=skill)
+    _local(config, {"reviewers": {"h": {"cli": CLI | {"skill": cli_skill}}}})
+    result, code = _main(capsys, _plan_args(config), gh=_gh, git=_git())
+    assert code == 0
+    assert result["cli"]["command"] == ["codex", "exec", "-"]
+    assert result["requests"]["cli"] == result["requests"][engine]
+
+
+def test_plan_without_a_cli_says_so(tmp_path: Path, capsys: Any) -> None:
+    config = _config(tmp_path)
+    result, _ = _main(capsys, _plan_args(config), gh=_gh, git=_git())
+    assert result["cli"] is None and result["requests"]["cli"] is None
+
+
+def test_the_merge_gate_never_reads_the_local_file() -> None:
+    for script in ("review_gate.py", "merge_gate.py", "local_review.py"):
+        text = (_SCRIPTS / script).read_text()
+        assert "LOCAL_CONFIG_NAME" not in text and "local.json" not in text, script
+
+
 # --- The agent-facing docs ------------------------------------------------------
 
 _SKILL_MD = _SCRIPTS.parent / "SKILL.md"

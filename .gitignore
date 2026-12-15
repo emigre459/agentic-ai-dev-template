@@ -26,6 +26,9 @@ bun.lockb
 .claude/worktrees/
 .claude/settings.local.json
 
+# Per-developer reviewer settings (another vendor's CLI for harness review rounds)
+.github/pr-reviewer.local.json
+
 # Local scratch
 local/
 

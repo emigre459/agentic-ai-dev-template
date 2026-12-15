@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Build a harness review round's request, and read the reviewer's reply.
 
-A round of a local (``harness``) adapter runs through one engine: the review skill the
+A round of a local (``harness``) adapter runs through one engine: another vendor's CLI
+(a per-developer setting, ``.github/pr-reviewer.local.json``), the review skill the
 config names, or the fallback prompt (``references/reviewers/harness.md``, "The review
 engine"). Every engine's request ends with the same ground rules and output contract,
 so one strict parser reads every reply. It prints one JSON object and exits with its
 status:
 
-- ``planned`` (0, ``plan``): ``skill`` (the configured skill and where to install it,
+- ``planned`` (0, ``plan``): ``cli`` (the developer's CLI, or ``null``), ``skill`` (the configured skill and where to install it,
   or ``null``) and ``requests``, the exact text to give a fresh-context reviewer for
   each engine. The script can't see which skills the agent's harness has, so the agent
-  picks: the skill if it is installed, else the prompt.
+  picks: the CLI if set, else the skill if it is installed, else the prompt.
 - ``reviewed`` (0, ``parse``): ``findings``, validated, with no dispositions yet, and
   ``outside_text``, anything the reply holds beside them. The agent checks each one,
   adds its ``disposition`` and records the round with ``local_review.py --record``.
@@ -30,10 +31,12 @@ import subprocess  # nosec B404 -- git with a fixed argv; gh runs in reviewer_st
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from reviewer_state import (
     DEFAULT_CONFIG_PATH,
+    ENGINE_NAME,
+    LOCAL_CONFIG_NAME,
     NoActiveReviewer,
     ReviewerAdapter,
     _gh_json,
@@ -66,6 +69,130 @@ def _git(args: Sequence[str]) -> str:
         ["git", *args], capture_output=True, text=True, check=True
     )
     return done.stdout.strip()
+
+
+_DEFAULT_TIMEOUT_SECONDS = 900
+
+
+class CliSpec(NamedTuple):
+    """The developer's own reviewer CLI, from ``.github/pr-reviewer.local.json``."""
+
+    #: Its argv; the request goes to its stdin and the reply comes from its stdout.
+    command: tuple[str, ...]
+    timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS
+    #: Whether it can run the configured review skill (else it gets the prompt).
+    skill: bool = False
+
+
+def _find_local_config(config_path: Path, git: Git) -> Path | None:
+    """Return the developer's local config: this checkout's, else the main one's.
+
+    The file is gitignored, so a new worktree has no copy of it: without the fallback
+    the developer's CLI would silently stop being used there.
+    """
+    folder = config_path.resolve().parent
+    candidates = [folder / LOCAL_CONFIG_NAME]
+    try:
+        shared = git(
+            ["-C", str(folder), "rev-parse", "--path-format=absolute"]
+            + ["--git-common-dir"]
+        )
+    except subprocess.CalledProcessError:
+        shared = ""  # not a git repo, so there is no other checkout to look in
+    if Path(shared).name == ".git":
+        candidates.append(Path(shared).parent / ".github" / LOCAL_CONFIG_NAME)
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def _is_tracked(path: Path, git: Git) -> bool:
+    """Return whether git tracks ``path``."""
+    try:
+        git(["-C", str(path.parent), "ls-files", "--error-unmatch", path.name])
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def _only(path: Path, value: Any, where: str, allowed: set[str]) -> dict[str, Any]:
+    """Return ``value`` as an object with no key outside ``allowed``."""
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: {where or 'the file'} must be an object.")
+    prefix = f"{where}." if where else ""
+    extra = sorted(f"{prefix}{key}" for key in set(value) - allowed)
+    if extra:
+        raise ValueError(
+            f"{path}: {', '.join(extra)} can't be set per developer; "
+            f"only {', '.join(sorted(prefix + key for key in allowed))} can."
+        )
+    return value
+
+
+def load_local_cli(
+    config_path: Path, adapter: ReviewerAdapter, *, git: Git
+) -> CliSpec | None:
+    """Return the CLI this developer runs review rounds in, or ``None``.
+
+    The local file has the committed config's shape, but only
+    ``reviewers.<active>.cli`` may be set: CI's ``review-gate`` never sees the file, so
+    any other override would leave the two following different rules.
+
+    Parameters
+    ----------
+    config_path : Path
+        The committed config; the local file sits beside it.
+    adapter : ReviewerAdapter
+        The active local adapter.
+    git : Git
+        Runs ``git`` and returns its output.
+
+    Returns
+    -------
+    CliSpec or None
+        The CLI, or ``None`` with no local file or no ``cli`` in it.
+
+    Raises
+    ------
+    ValueError
+        If the file is tracked by git, isn't valid JSON, or sets anything else.
+    """
+    path = _find_local_config(config_path, git)
+    if path is None:
+        return None
+    if _is_tracked(path, git):
+        raise ValueError(
+            f"{path} is committed, but it is per-developer: a teammate may not have "
+            "that CLI. Run `git rm --cached` on it and add it to .gitignore."
+        )
+    try:
+        body = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON: {exc}") from exc
+    top = _only(path, body, "", {"reviewers"})
+    where = f"reviewers.{adapter.key}"
+    entries = _only(path, top.get("reviewers", {}), "reviewers", {adapter.key})
+    entry = _only(path, entries.get(adapter.key, {}), where, {"cli"})
+    if "cli" not in entry:
+        return None
+    where = f"{where}.cli"
+    cli = _only(path, entry["cli"], where, set(CliSpec._fields))
+    command = cli.get("command")
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(arg, str) and arg for arg in command)
+        or not re.fullmatch(ENGINE_NAME, Path(command[0]).name)
+    ):
+        raise ValueError(
+            f"{path}: {where}.command must be a list of non-empty strings, the "
+            'program first, e.g. ["codex", "exec", "-"].'
+        )
+    timeout = cli.get("timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
+        raise ValueError(f"{path}: {where}.timeout_seconds must be an integer >= 1.")
+    skill = cli.get("skill", False)
+    if not isinstance(skill, bool):
+        raise ValueError(f"{path}: {where}.skill must be true or false.")
+    return CliSpec(tuple(command), timeout, skill)
 
 
 def prompt_blocks(text: str) -> dict[str, str]:
@@ -298,6 +425,7 @@ def _plan(
     """Return the ``plan`` result: the configured engines and their requests."""
     try:
         adapter = _load_local(args.config)
+        cli = load_local_cli(args.config, adapter, git=git)
         range_ = _resolve_range(args.range, git)
         issue = _read_issue(args, gh)
         requests = build_requests(
@@ -308,8 +436,12 @@ def _plan(
     except (FileNotFoundError, ValueError) as exc:
         return {"status": "config_error", "detail": str(exc)}
     skill = adapter.review_skill
+    requests["cli"] = None
+    if cli is not None:
+        requests["cli"] = requests["skill" if cli.skill and skill else "prompt"]
     return {
         "status": "planned",
+        "cli": cli._asdict() if cli else None,
         "skill": skill._asdict() if skill else None,
         "requests": requests,
     }
