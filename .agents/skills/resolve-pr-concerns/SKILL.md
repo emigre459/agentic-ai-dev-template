@@ -156,8 +156,10 @@ When `reviewer_state.py` reports `local_review.kind: "local"` (the `harness` rev
    ```bash
    python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --record findings.json [--final] [--inline]
    ```
-   `reviewed` → fix the `fix` findings, push, run the next round; `already_reviewed` → this head has an incremental round, push first; `budget_spent` → move to the final round; `head_mismatch` → push or check out the PR branch; `invalid_findings` → fix the file (nothing was posted); `failed` with `record_body` → post it by hand, don't record again.
+   `reviewed` → fix the `fix` findings, push, run the next round; `already_reviewed` → this head has an incremental round, push first; `budget_spent` → move to the final round; `head_mismatch` → if you committed fixes after the review, record from the reviewed head (or rerun the review on the new head), else push and record again; `invalid_findings` → fix the file (nothing was posted); `failed` with `record_body` → post it by hand, don't record again.
 4. **Finish with a `--final` round on the final head.** Only incremental rounds are budgeted (`max_local_before_final`, `max_local_after_final`, plus `local_rounds_per_change_request`); a final round is never refused, and `max_fix_iterations` (Loop guards) is what stops a loop that doesn't converge.
+
+After `--record --final`, `review-gate` flips only when the `issue_comment` workflow run finishes: wait for `review-gate` on `head_sha` to read success before treating it as green; until then a stale "no final round" failure is expected.
 
 **The bar**: `review-gate` is green once `local_review.head_final` is a final round on `head_sha` with `open` 0 (every finding answered with `won't fix` or `follow-up`). Anything that moves the head (a `fix` from the final round, a human's change request, a merge from the base, a restack) needs a new final round. There is no trigger, final-review comment or reviewer thread, so Steps 1a, 5 and 5a don't apply. A round counts only when its author has write access; a login in `local_review.unverified_authors` is a gating concern ("could not verify write access" in the notes).
 
@@ -596,7 +598,7 @@ End with a short status summary:
 
 ## Red flags — stop and reassess
 
-- Describing a `CONFLICTING` / `DIRTY` branch — or a `BEHIND` one under the up-to-date rule — as merge-ready, or framing "update the branch from base" as optional / the merger's call — it is a **gating** Step-2f concern: merge base in, re-run CI, re-read `needs_trigger`, then re-assess. (Merging the base into a branch GitHub reports `CLEAN` just because it is behind is wasted work under a merge queue.)
+- Describing a `CONFLICTING` / `DIRTY` branch — or a `BEHIND` one under the up-to-date rule — as merge-ready, or framing "update the branch from base" as optional / the merger's call — it is a **gating** Step-2f concern: merge base in, re-run CI, re-read `needs_trigger` (the harness reviewer: record a new final round instead), then re-assess. (Merging the base into a branch GitHub reports `CLEAN` just because it is behind is wasted work under a merge queue.)
 - Polling `wait_for_pr_checks.py` or `gh pr checks` on a `CONFLICTING` / `DIRTY` PR — no CI will ever start; de-conflict first.
 - Re-triggering an app reviewer because "the SHA changed" after a clean merge from base — read `needs_trigger`; a carried verdict needs no new review. The harness reviewer is the opposite: it never carries, so a clean merge, rebase or restack needs a new final round on the new head.
 - Calling a PR merge-ready while `human_review.py` lists an open human item or a standing `changes_requested_by` — a human's request for changes blocks exactly like a red check (Step 7).

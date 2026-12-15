@@ -2054,7 +2054,12 @@ WriterCheck = Callable[[str], str]
 
 
 def ACCEPT_ALL(login: str) -> str:
-    """Return ``"writer"`` for everyone: the no-filter ``WriterCheck``."""
+    """Return ``"writer"`` for everyone: the no-filter ``WriterCheck``.
+
+    Test-only: never valid in production, where it would let any commenter's marker
+    count. Production code uses ``make_writer_check`` (a real write-access lookup),
+    or ``REJECT_ALL`` when no check was supplied.
+    """
     return "writer"
 
 

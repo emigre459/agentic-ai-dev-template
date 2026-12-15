@@ -470,6 +470,37 @@ def test_a_follow_up_disposition_counts_as_answered(tmp_path: Path) -> None:
     assert "— follow-up: #12" in fake.posted[0]
 
 
+def test_a_finding_title_mentions_and_links_nobody(tmp_path: Path) -> None:
+    """A title like ``@pytest.mark.timeout`` must not notify a GitHub user."""
+    fake = _Fake()
+    title = "Missing @someone's `@pytest.mark.timeout` (see #12)"
+    follow = dict(_FIX, title=title, disposition="follow-up: #34")
+    _, code = _rec(tmp_path, fake, [follow], final=True)
+    assert code == 0
+    line = next(x for x in fake.posted[0].splitlines() if x.startswith("- **"))
+    # Everything between the path span and the disposition is the title span.
+    shown = line.split("`src/a.py:12` ", 1)[1].rsplit(" — ", 1)[0]
+    assert shown.startswith("``") and shown.endswith("``")
+    assert title in shown
+    # The disposition link to the follow-up issue still works.
+    assert line.endswith("— follow-up: #34")
+
+
+def test_the_record_mismatch_advice_differs_from_the_command_run_one(
+    tmp_path: Path,
+) -> None:
+    """Pushing fix commits then re-recording would record against the wrong head."""
+    fake = _Fake(local_head="9" * 40)
+    result, _ = _rec(tmp_path, fake, final=True)
+    detail = result["detail"]
+    assert "rerun the review on the new head" in detail
+    assert "record from the reviewed head" in detail
+    run_detail = local_review._mismatch(_adapter(tmp_path), 7, HEAD, "9" * 40)[0][
+        "detail"
+    ]
+    assert "rerun the review" not in run_detail and detail != run_detail
+
+
 def test_record_on_a_pr_adapter_directly_is_a_usage_error() -> None:
     fake = _Fake()
     _, code = local_review.record(
