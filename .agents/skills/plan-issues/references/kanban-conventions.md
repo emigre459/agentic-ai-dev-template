@@ -2,7 +2,8 @@
 
 The board rules that `clean-up-kanban`, `plan-issues` and `build-from-issue` apply.
 Each of the three skills ships an identical copy of this file, so it reads the same
-from any of them. A fix goes into all three copies.
+from any of them. In the template repo, a fix goes into all three copies (a test
+pins them); elsewhere they are read-only, so send the fix upstream (§6).
 
 ## Contents
 
