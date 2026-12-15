@@ -95,3 +95,6 @@ def test_each_lock_skill_states_the_exact_relative_command(copy: str) -> None:
     assert f"`python3 {copy} suite -- make pr_check`" in body, skill
     assert "from the repo root" in body, skill
     assert "`.claude/settings.json` `permissions.allow`" in body, skill
+    # Widening access is the user's call: the skill asks, never edits settings.
+    assert "ask the user to add that command" in body, skill
+    assert "never this skill" in body, skill

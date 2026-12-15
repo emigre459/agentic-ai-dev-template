@@ -25,7 +25,7 @@ Dependency PRs land one at a time otherwise, and each costs a round of catching 
 - Fresh evidence before any "it's green" claim → `superpowers:verification-before-completion`
 - The PR after it opens (the refresh PR or the sweep's fold PR) → `resolve-pr-concerns`
 
-**Bundled scripts** (run them from the repo root; paths are relative to this skill's directory, e.g. `${CLAUDE_SKILL_DIR}` in Claude Code, `.agents/skills/upgrade-deps/` canonically). The single-flight lock is the exception to `${CLAUDE_SKILL_DIR}`: run it from the repo root as `python3 .agents/skills/upgrade-deps/scripts/single_flight.py suite -- make pr_check`, the exact command this skill's `allowed-tools` names (an absolute skill path matches no allow entry and prompts); if it still prompts, add that command to the repo's `.claude/settings.json` `permissions.allow`. Run them, don't hand-roll them (`.agents/rules/shared/use-bundled-skill-scripts.md`):
+**Bundled scripts** (run them from the repo root; paths are relative to this skill's directory, e.g. `${CLAUDE_SKILL_DIR}` in Claude Code, `.agents/skills/upgrade-deps/` canonically). The single-flight lock is the exception to `${CLAUDE_SKILL_DIR}`: run it from the repo root as `python3 .agents/skills/upgrade-deps/scripts/single_flight.py suite -- make pr_check`, the exact command this skill's `allowed-tools` names (an absolute skill path matches no allow entry and prompts); if it still prompts, ask the user to add that command to the repo's `.claude/settings.json` `permissions.allow` (a settings change the user makes, never this skill, and never part of the branch). Run them, don't hand-roll them (`.agents/rules/shared/use-bundled-skill-scripts.md`):
 
 ```bash
 uv run python <skill-dir>/scripts/alert_status.py --repo <owner>/<repo>
