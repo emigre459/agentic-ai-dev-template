@@ -2057,6 +2057,65 @@ def ACCEPT_ALL(login: str) -> str:
     return "writer"
 
 
+def REJECT_ALL(login: str) -> str:
+    """Return ``"unverified"`` for everyone: the fail-closed ``WriterCheck``.
+
+    The default wherever a real check was not supplied, so a marker never counts
+    by accident.
+    """
+    return "unverified"
+
+
+def make_writer_check(
+    repo: str, gh: Callable[[Sequence[str]], Any] | None = None
+) -> WriterCheck:
+    """Return a ``WriterCheck`` backed by GitHub's collaborator-permission API.
+
+    Only the legacy ``permission`` field decides: ``admin`` and ``write`` (which
+    GitHub also reports for the ``maintain`` role) are writers; ``triage`` reads as
+    ``read``. Any ``gh`` failure (a 404 included) or a malformed response is
+    ``"unverified"`` (fail closed); a 200 whose ``permission`` is not admin/write is
+    ``"not_writer"``. Answers are cached per login for the life of the returned function.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``.
+    gh : Callable[[Sequence[str]], Any] or None, default None
+        Runs ``gh`` and returns parsed JSON (the module's ``_gh_json`` when None).
+
+    Returns
+    -------
+    WriterCheck
+        Maps a login to ``"writer"``, ``"not_writer"`` or ``"unverified"``.
+    """
+    run = gh or _gh_json
+    cache: dict[str, str] = {}
+
+    def check(login: str) -> str:
+        if login not in cache:
+            cache[login] = _lookup_writer(run, repo, login)
+        return cache[login]
+
+    return check
+
+
+def _lookup_writer(gh: Callable[[Sequence[str]], Any], repo: str, login: str) -> str:
+    """Return one login's verdict from the permission endpoint, failing closed."""
+    try:
+        permission = gh(["api", f"repos/{repo}/collaborators/{login}/permission"])[
+            "permission"
+        ]
+    except subprocess.CalledProcessError:
+        return "unverified"
+    except (json.JSONDecodeError, OSError):
+        # Output that isn't JSON, or no runnable gh: a failed lookup, not a refusal.
+        return "unverified"
+    except (KeyError, TypeError):
+        return "unverified"
+    return "writer" if permission in ("admin", "write") else "not_writer"
+
+
 def disposition_kind(text: str) -> str:
     """Classify a finding's disposition.
 
@@ -2216,7 +2275,7 @@ def agent_review_state(
     head_sha: str,
     *,
     reviews: Iterable[Mapping[str, Any]],
-    writer_check: WriterCheck = ACCEPT_ALL,
+    writer_check: WriterCheck,
 ) -> dict[str, Any]:
     """Budget a local adapter's agent-run rounds from their counted records.
 
@@ -2240,7 +2299,7 @@ def agent_review_state(
     reviews : Iterable[Mapping[str, Any]]
         PR reviews as returned by the GitHub REST API.
     writer_check : WriterCheck
-        Whether a marker's author may count; defaults to everyone.
+        Whether a marker's author may count (required).
 
     Returns
     -------
@@ -3754,7 +3813,7 @@ def collect_local_state(
     caps: RoundCaps = DEFAULT_ROUND_CAPS,
     *,
     gh: Callable[[Sequence[str]], Any] = _gh_json,
-    writer_check: WriterCheck = ACCEPT_ALL,
+    writer_check: WriterCheck,
 ) -> dict[str, Any]:
     """Return the reviewer state for a local adapter without any GraphQL.
 
@@ -3776,7 +3835,7 @@ def collect_local_state(
     gh : Callable[[Sequence[str]], Any]
         Runs ``gh`` and returns its parsed JSON.
     writer_check : WriterCheck
-        Whether a marker's author may count; defaults to everyone.
+        Whether a marker's author may count (required).
 
     Returns
     -------
@@ -3863,7 +3922,14 @@ def collect_state(
     """
     if adapter.kind == "local":
         # Passed at call time so the module's ``_gh_json`` is what runs.
-        return collect_local_state(repo, pr, adapter, caps, gh=_gh_json)
+        return collect_local_state(
+            repo,
+            pr,
+            adapter,
+            caps,
+            gh=_gh_json,
+            writer_check=make_writer_check(repo, gh=_gh_json),
+        )
     owner, name = repo.split("/", 1)
     graph = _gh_json(
         [

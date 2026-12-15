@@ -60,13 +60,14 @@ import review_preflight
 from reviewer_state import (
     BASE_PLACEHOLDER,
     LOCAL_FINDING_FIELDS,
-    ACCEPT_ALL,
+    REJECT_ALL,
     LocalReviewSpec,
     NoActiveReviewer,
     ReviewerAdapter,
     RoundCaps,
     WriterCheck,
     _gh_json,
+    make_writer_check,
     agent_review_state,
     disposition_kind,
     load_reviewer,
@@ -103,7 +104,7 @@ class Deps(NamedTuple):
     post: Callable[[str, int, str], str]
     preflight: Callable[[ReviewerAdapter], dict[str, Any]]
     sleep: Callable[[float], None]
-    writer_check: WriterCheck = ACCEPT_ALL
+    writer_check: WriterCheck = REJECT_ALL
 
 
 def _git(args: Sequence[str]) -> str:
@@ -139,8 +140,13 @@ def _post(repo: str, pr: int, body: str) -> str:
     return str(json.loads(done.stdout).get("html_url") or "")
 
 
-def real_deps() -> Deps:
+def real_deps(repo: str) -> Deps:
     """Return the subprocess-backed dependencies for a real run.
+
+    Parameters
+    ----------
+    repo : str
+        ``owner/name``, whose writers' markers count.
 
     Returns
     -------
@@ -154,6 +160,7 @@ def real_deps() -> Deps:
         post=_post,
         preflight=review_preflight.check,
         sleep=time.sleep,
+        writer_check=make_writer_check(repo, gh=_gh_json),
     )
 
 
@@ -853,13 +860,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.pr,
             adapter,
             caps,
-            real_deps(),
+            real_deps(args.repo),
             text,
             final=args.final,
             inline=args.inline,
         )
     else:
-        result, code = review(args.repo, args.pr, adapter, caps, real_deps())
+        result, code = review(args.repo, args.pr, adapter, caps, real_deps(args.repo))
     print(json.dumps(result, indent=2))
     return code
 
