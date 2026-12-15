@@ -711,10 +711,10 @@ def test_gate_marks_an_inline_final_round() -> None:
     assert status == "success" and text.endswith(" (inline)")
 
 
-def test_gate_on_a_moved_head_names_the_new_head() -> None:
-    # collect_local_state finds no final on HEAD (the final was on OLD).
-    state = _gstate(None)
-    state["head_sha"] = HEAD
+def test_gate_on_a_moved_head_names_the_new_head(tmp_path: Path) -> None:
+    # The PR head moved to HEAD after a clean final round on OLD: the real state
+    # path drops the old round, and the gate names the new head, not the old one.
+    state = _state(tmp_path, [_final_comment(0, head=OLD)])
     status, text = review_gate.gate_status(state)
     assert status == "failure" and HEAD[:7] in text and OLD[:7] not in text
 
