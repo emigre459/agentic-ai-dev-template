@@ -34,7 +34,8 @@
           { "context": "react-security", "integration_id": 15368 },
           { "context": "template machinery (lint + tests)", "integration_id": 15368 },
           { "context": "skills drift", "integration_id": 15368 },
-          { "context": "skills installable", "integration_id": 15368 }
+          { "context": "skills installable", "integration_id": 15368 },
+          { "context": "review-gate", "integration_id": 15368 }
         ]
       }
     },
