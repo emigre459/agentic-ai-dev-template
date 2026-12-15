@@ -13,7 +13,8 @@
 # commits). Always checks out and runs the default branch's copy of the script,
 # because it holds `statuses: write`.
 # Threat model: this stops an over-eager merge, not a deliberate insider. A
-# pull_request_review run uses this file as the PR has it, and any write-access user
+# pull_request or pull_request_review run uses this file as the PR has it (a fork
+# PR's runs are skipped: their token is read-only), and any write-access user
 # can add a workflow on their own branch that posts the same status as the same
 # GitHub Actions app. Closing that needs a dedicated GitHub App whose key only
 # `main` can use.
@@ -25,7 +26,9 @@
 name: review gate
 
 on:
-  pull_request_target:
+  # Not pull_request_target: since 2026-12-02 GitHub blocks it on public repos
+  # unless an Actions policy allows it, so every run ended in startup_failure.
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   # The reviewer edits its reply + walkthrough comments as a review runs.
   issue_comment:
@@ -65,7 +68,7 @@ permissions:
 jobs:
   compute:
     name: compute review gate status
-    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || (github.event.check_run.app.slug != 'github-actions' && github.event.check_run.pull_requests[0]))
+    if: (github.event_name != 'issue_comment' || github.event.issue.pull_request) && (github.event_name != 'check_run' || (github.event.check_run.app.slug != 'github-actions' && github.event.check_run.pull_requests[0])) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
