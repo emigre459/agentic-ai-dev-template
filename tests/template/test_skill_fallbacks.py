@@ -242,3 +242,16 @@ def test_rule_states_the_line_and_is_routed() -> None:
         assert phrase in body, f"the rule's body lacks {phrase!r}"
     agents_md = (_REPO / "AGENTS.md").read_text(encoding="utf-8")
     assert ".agents/rules/shared/skills-stand-alone.md" in agents_md
+
+
+def test_stacked_prs_states_the_reviewer_file_limit() -> None:
+    """Stack planning names the file cap itself; it no longer reads a sibling's notes.
+
+    Every shipped adapter has ``"notes": null``, so pointing only at a repo-owned
+    notes file would leave the agent with no limit to plan layers against.
+    """
+    text = " ".join(
+        (_SKILLS / "build-from-issue/references/stacked-prs.md").read_text().split()
+    )
+    assert "under 300 changed files" in text
+    assert "repo-owned `notes` file" in text

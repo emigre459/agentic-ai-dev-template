@@ -40,6 +40,10 @@ folders, and never add a shared folder the skills read: `npx skills add` wouldn'
 ship it. Reading repo-owned files (`.agents/rules/`, `.agents/skill-config/`,
 `AGENTS.md`, the `Makefile`) is fine; they belong to the repo, not to a skill.
 
+A copied script that runs a command the agent must not be prompted for gets its
+exact command in that skill's `allowed-tools`. A downstream repo's
+`.claude/settings.json` is its own, and a skills bump doesn't add allow entries to it.
+
 ## Enforcement
 
 `review-skill`'s validator fails a skill whose `SKILL.md`, `allowed-tools` or

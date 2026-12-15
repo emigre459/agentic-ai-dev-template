@@ -94,10 +94,12 @@ stops at plan review for a card split via `/plan-issues`; it is not built as one
 - **Tests go in the same layer as the code they test.** A docs-only top layer is
   fine.
 - **Don't pad layers.** Aim for a few hundred to roughly 1.5k changed lines each.
-- **Every layer must be one the reviewer can review.** A layer over the configured
-  reviewer's file limit (the adapter's repo-owned `notes` file names the limit when
-  it has one) can't get `review-gate` green, and a stack can't be merged with a ruleset bypass. Land such a change as its
-  own PR first and build the stack on top of it.
+- **Every layer must be one the reviewer can review.** Keep each layer under 300
+  changed files, the smallest per-review cap among the template's bundled reviewers,
+  unless the adapter's repo-owned `notes` file names its own limit. A layer over the
+  configured reviewer's file limit can't get `review-gate` green, and a stack can't be
+  merged with a ruleset bypass. Land such a change as its own PR first and build the
+  stack on top of it.
 - **Prefer one new test file per layer** when several layers would append tests to the
   same file: same-file appends conflict on every restack.
 
