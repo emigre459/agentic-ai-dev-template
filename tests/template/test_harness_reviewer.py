@@ -486,6 +486,22 @@ def test_a_finding_title_mentions_and_links_nobody(tmp_path: Path) -> None:
     assert line.endswith("— follow-up: #34")
 
 
+def test_a_reason_and_a_path_mention_nobody_and_keep_their_span(
+    tmp_path: Path,
+) -> None:
+    fake = _Fake()
+    wont = dict(
+        _FIX,
+        path="src/we`ird.py",
+        disposition="won't fix: @someone covered this",
+    )
+    _, code = _rec(tmp_path, fake, [wont], final=True)
+    assert code == 0
+    line = next(x for x in fake.posted[0].splitlines() if x.startswith("- **"))
+    assert "— won't fix: `@someone covered this`" in line
+    assert "``src/we`ird.py:12``" in line
+
+
 def test_the_record_mismatch_advice_differs_from_the_command_run_one(
     tmp_path: Path,
 ) -> None:

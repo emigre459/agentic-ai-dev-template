@@ -295,8 +295,9 @@ writer from recording a review that never ran, or from answering every finding
 `won't fix`. The record shows what the reviewer said and how each finding was
 answered; it is advisory evidence, not proof. Human approval (and CODEOWNERS, below)
 stays the real gate. The reviewed content (diff, issue, repo files) is untrusted
-author text: the prompt confines the reviewer to reading it and to read-only git
-commands, so an instruction planted in it has nothing to run.
+author text: the prompt tells the reviewer to treat it as data and only read, but
+that is a request, not a sandbox. The agent verifies every finding against the code
+before recording it.
 
 ## PRs with no writer's agent behind them
 
