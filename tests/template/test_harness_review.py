@@ -1,0 +1,257 @@
+"""The harness reviewer's engines: the request each one gets, and its output (#165).
+
+A round can run through a review skill, the fallback prompt or (per developer)
+another vendor's CLI. They share one output contract and one parser, and output that
+isn't a findings array is a failed round, never a clean one.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess  # nosec B404 -- only its exception types, nothing is run
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS = _ROOT / ".agents" / "skills" / "resolve-pr-concerns" / "scripts"
+
+
+def _load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, _SCRIPTS / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+reviewer_state = _load("reviewer_state")
+harness_review = _load("harness_review")
+
+FINDING = {
+    "severity": "should-fix",
+    "path": "src/a.py",
+    "line": 12,
+    "title": "Off-by-one in the page loop",
+    "body": "Failure scenario",
+}
+OTHER = dict(FINDING, title="A second problem", line=None)
+SKILL = {"name": "s:review", "install_url": "https://x.example/s"}
+RANGE = "1a2b3c4..5d6e7f8"
+
+
+def _config(tmp_path: Path, **entry: Any) -> Path:
+    """Write a repo whose active reviewer is a local adapter; return its config."""
+    path = tmp_path / ".github" / "pr-reviewer.json"
+    path.parent.mkdir(exist_ok=True)
+    adapter = {"kind": "local", "display_name": "H", **entry}
+    path.write_text(json.dumps({"active": "h", "reviewers": {"h": adapter}}))
+    return path
+
+
+def _requests(tmp_path: Path, issue: str = "Add paging", **entry: Any) -> Any:
+    config = _config(tmp_path, **entry)
+    return harness_review.build_requests(
+        reviewer_state.load_reviewer(config),
+        range_=RANGE,
+        issue=issue,
+        config_path=config,
+    )
+
+
+def _blocks() -> dict[str, str]:
+    blocks: dict[str, str] = harness_review.prompt_blocks(
+        harness_review.HARNESS_MD.read_text()
+    )
+    return blocks
+
+
+# --- The requests ---------------------------------------------------------------
+
+
+def test_a_missing_prompt_block_is_named() -> None:
+    with pytest.raises(ValueError, match="Output contract"):
+        harness_review.prompt_blocks(
+            "\n".join(
+                f"\n### {name}\n\n```text\nx\n```"
+                for name in ("Review instructions", "Skill brief", "Ground rules")
+            )
+        )
+
+
+def test_the_prompt_request_carries_the_range_the_issue_and_the_contract(
+    tmp_path: Path,
+) -> None:
+    request = _requests(tmp_path)["prompt"]
+    assert f"git diff {RANGE}" in request and "Add paging" in request
+    assert "{range}" not in request and "{issue}" not in request
+    assert request.endswith(_blocks()["Output contract"])
+
+
+def test_the_skill_request_names_the_skill_and_overrides_its_format(
+    tmp_path: Path,
+) -> None:
+    request = _requests(tmp_path, review_skill=SKILL)["skill"]
+    flat = " ".join(request.split())
+    assert "Use the s:review skill" in flat
+    assert f"git diff {RANGE}" in flat and "Add paging" in flat
+    assert "do that review yourself" in flat
+    assert "If the skill tells you how to format your report, ignore that" in flat
+    assert "{skill}" not in request
+    assert request.endswith(_blocks()["Output contract"])
+
+
+def test_no_review_skill_means_no_skill_request(tmp_path: Path) -> None:
+    assert _requests(tmp_path)["skill"] is None
+
+
+def test_a_repo_prompt_keeps_the_ground_rules_and_the_contract(tmp_path: Path) -> None:
+    (tmp_path / "p.md").write_text("Ours: {range} / {issue}")
+    request = _requests(tmp_path, fallback_prompt="p.md")["prompt"]
+    assert request.startswith(f"Ours: {RANGE} / Add paging")
+    assert _blocks()["Ground rules"] in request
+    assert request.endswith(_blocks()["Output contract"])
+    assert "fresh eyes" not in request
+
+
+def test_placeholders_inside_the_issue_text_are_left_alone(tmp_path: Path) -> None:
+    request = _requests(tmp_path, issue="Support {range} in URLs")["prompt"]
+    assert "Support {range} in URLs" in request
+
+
+# --- The one conversion ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps([FINDING]),
+        f"```json\n{json.dumps([FINDING], indent=2)}\n```",
+        f"Here is my review.\n\n{json.dumps([FINDING])}\n\nLet me know [1].",
+        f"{json.dumps([FINDING])}\n\nFinal answer:\n{json.dumps([FINDING])}",
+    ],
+    ids=["bare", "fenced", "prose around it", "the same array twice"],
+)
+def test_findings_are_read_from(text: str) -> None:
+    assert harness_review.extract_findings(text) == [FINDING]
+
+
+def test_brackets_inside_a_string_do_not_end_the_array() -> None:
+    finding = dict(FINDING, title="x[0] then ] and [", body='says "[]"')
+    assert harness_review.extract_findings(f"ok {json.dumps([finding])}") == [finding]
+
+
+@pytest.mark.parametrize("text", ["[]", " \n[]\n", "```json\n[]\n```", "```\n[]\n```"])
+def test_an_empty_array_alone_is_a_clean_round(text: str) -> None:
+    assert harness_review.extract_findings(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("", "no findings array"),
+        ("  \n", "no findings array"),
+        ("The change looks good to me.", "no findings array"),
+        ('{"a": 1}', "no findings array"),
+        ("[1, 2]", "no findings array"),
+        (json.dumps([FINDING])[:-5], "no findings array"),
+        (json.dumps([{"severity": "nit"}]), "exactly the fields"),
+        (json.dumps([dict(FINDING, severity="Critical")]), "severity"),
+        (f"{json.dumps([FINDING])}\nOtherwise: []", "ambiguous"),
+        (f"{json.dumps([FINDING])}\n{json.dumps([OTHER])}", "ambiguous"),
+        ("Critical: it drops rows.\n\n[]", "whole reply"),
+        ('[{"severity": "nit",}]\n[]', "whole reply"),
+        ('{"error": "quota", "items": []}', "whole reply"),
+    ],
+)
+def test_anything_else_is_not_a_round(text: str, why: str) -> None:
+    with pytest.raises(ValueError, match=why):
+        harness_review.extract_findings(text)
+
+
+# --- The commands ---------------------------------------------------------------
+
+
+def _gh(args: Any) -> Any:
+    assert list(args[:3]) == ["issue", "view", "165"] and "o/r" in args
+    return {"title": "Add paging", "body": "Page size 50"}
+
+
+def _main(capsys: Any, argv: list[str], **deps: Any) -> tuple[dict[str, Any], int]:
+    code = harness_review.main(argv, **deps)
+    return json.loads(capsys.readouterr().out), code
+
+
+def _plan_args(config: Path, issue: str = "165") -> list[str]:
+    args = ["plan", "--repo", "o/r", "--range", RANGE, "--issue", issue]
+    return [*args, "--config", str(config)]
+
+
+def test_plan_gives_the_skill_and_the_prompt(tmp_path: Path, capsys: Any) -> None:
+    config = _config(tmp_path, review_skill=SKILL)
+    result, code = _main(capsys, _plan_args(config), gh=_gh)
+    assert code == 0 and result["status"] == "planned"
+    assert result["skill"] == SKILL
+    assert "Add paging\n\nPage size 50" in result["requests"]["skill"]
+    assert "Add paging\n\nPage size 50" in result["requests"]["prompt"]
+
+
+def test_plan_with_no_issue_asks_github_nothing(tmp_path: Path, capsys: Any) -> None:
+    def gh(_args: Any) -> Any:
+        raise AssertionError("no issue to read")
+
+    result, code = _main(capsys, _plan_args(_config(tmp_path), "none"), gh=gh)
+    assert code == 0 and result["skill"] is None
+    assert result["requests"]["skill"] is None
+
+
+def test_a_failed_issue_read_fails_the_plan(tmp_path: Path, capsys: Any) -> None:
+    """Never a review that silently doesn't know what the change is for."""
+
+    def gh(_args: Any) -> Any:
+        raise subprocess.CalledProcessError(1, ["gh"], stderr="not logged in")
+
+    result, code = _main(capsys, _plan_args(_config(tmp_path)), gh=gh)
+    assert code == 1 and result["status"] == "failed"
+    assert "not logged in" in result["detail"]
+
+
+def test_plan_on_a_pr_reviewer_is_a_config_error(tmp_path: Path, capsys: Any) -> None:
+    shipped = json.loads((_ROOT / ".github" / "pr-reviewer.json").read_text())
+    config = tmp_path / "bot.json"
+    config.write_text(json.dumps(shipped | {"active": "bugbot"}))
+    result, code = _main(capsys, _plan_args(config), gh=_gh)
+    assert code == 64 and result["status"] == "config_error"
+    assert "bugbot" in result["detail"]
+
+
+def test_plan_with_a_bad_config_is_a_config_error(tmp_path: Path, capsys: Any) -> None:
+    config = _config(tmp_path, fallback_prompt="missing.md")
+    result, code = _main(capsys, _plan_args(config), gh=_gh)
+    assert code == 64 and "missing.md" in result["detail"]
+
+
+def test_parse_prints_the_findings(tmp_path: Path, capsys: Any) -> None:
+    raw = tmp_path / "raw.txt"
+    raw.write_text(f"Done.\n{json.dumps([FINDING])}")
+    result, code = _main(capsys, ["parse", str(raw)])
+    assert code == 0
+    assert result == {"status": "reviewed", "findings": [FINDING]}
+
+
+def test_parse_of_an_empty_reply_is_a_failed_round(tmp_path: Path, capsys: Any) -> None:
+    raw = tmp_path / "raw.txt"
+    raw.write_text("")
+    result, code = _main(capsys, ["parse", str(raw)])
+    assert code == 1 and result["status"] == "failed"
+    assert "findings" not in result
+
+
+def test_parse_of_a_missing_file_is_a_failed_round(tmp_path: Path, capsys: Any) -> None:
+    result, code = _main(capsys, ["parse", str(tmp_path / "nope.txt")])
+    assert code == 1 and "nope.txt" in result["detail"]

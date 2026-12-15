@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Build a harness review round's request, and read the reviewer's reply.
+
+A round of a local (``harness``) adapter runs through one engine: the review skill the
+config names, or the fallback prompt (``references/reviewers/harness.md``, "The review
+engine"). Every engine's request ends with the same ground rules and output contract,
+so one strict parser reads every reply. It prints one JSON object and exits with its
+status:
+
+- ``planned`` (0, ``plan``): ``skill`` (the configured skill and where to install it,
+  or ``null``) and ``requests``, the exact text to give a fresh-context reviewer for
+  each engine. The script can't see which skills the agent's harness has, so the agent
+  picks: the skill if it is installed, else the prompt.
+- ``reviewed`` (0, ``parse``): ``findings``, validated, with no dispositions yet. The
+  agent checks each one, adds its ``disposition`` and records the round with
+  ``local_review.py --record``.
+- ``failed`` (1): the reply holds no usable findings array, or the issue couldn't be
+  read; ``detail`` says why. A failed round is never a clean one: don't record it.
+- ``config_error`` (64): the reviewer config is wrong, or its active reviewer isn't a
+  local adapter.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess  # nosec B404 -- only CalledProcessError; gh runs in reviewer_state
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from reviewer_state import (
+    DEFAULT_CONFIG_PATH,
+    NoActiveReviewer,
+    ReviewerAdapter,
+    _gh_json,
+    fallback_prompt_path,
+    load_reviewer,
+    validate_findings,
+)
+
+EXIT_CODES = {"planned": 0, "reviewed": 0, "failed": 1, "config_error": 64}
+#: The bundled prompt text: read from the notes, so there is one copy of it.
+HARNESS_MD = (
+    Path(__file__).resolve().parents[1] / "references" / "reviewers" / "harness.md"
+)
+_INSTRUCTIONS, _BRIEF = "Review instructions", "Skill brief"
+_RULES, _CONTRACT = "Ground rules", "Output contract"
+#: A reply that is only a fenced block: its content is the reply.
+_FENCED_RE = re.compile(r"```\w*\n(.*?)\n?```", re.DOTALL)
+
+
+def prompt_blocks(text: str) -> dict[str, str]:
+    """Return the notes' prompt blocks, keyed by heading.
+
+    Parameters
+    ----------
+    text : str
+        ``harness.md``'s text.
+
+    Returns
+    -------
+    dict[str, str]
+        The ``text`` fenced block under each of the four prompt headings.
+
+    Raises
+    ------
+    ValueError
+        If a block is missing.
+    """
+    blocks = {}
+    for name in (_INSTRUCTIONS, _BRIEF, _RULES, _CONTRACT):
+        _, _, section = text.partition(f"\n### {name}\n")
+        before, opened, rest = section.partition("\n```text\n")
+        body, closed, _ = rest.partition("\n```")
+        # A heading before the fence means the block belongs to a later section.
+        if not opened or not closed or "\n#" in before:
+            raise ValueError(f"harness.md has no `### {name}` prompt block")
+        blocks[name] = body.strip()
+    return blocks
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    """Fill ``{name}`` placeholders in one pass: a value's own text is never filled."""
+    names = "|".join(values)
+    return re.sub(rf"\{{({names})\}}", lambda m: values[m.group(1)], template)
+
+
+def build_requests(
+    adapter: ReviewerAdapter, *, range_: str, issue: str, config_path: Path
+) -> dict[str, str | None]:
+    """Return the request text for each engine.
+
+    Each is the engine's own opening, then the ground rules and the output contract,
+    which no configuration can drop.
+
+    Parameters
+    ----------
+    adapter : ReviewerAdapter
+        The active local adapter.
+    range_ : str
+        The round's commit range, ``A..B``.
+    issue : str
+        The linked issue's title and body, or ``none``.
+    config_path : Path
+        The config the adapter came from (it locates ``fallback_prompt``).
+
+    Returns
+    -------
+    dict[str, str or None]
+        ``prompt``, and ``skill`` (``None`` with no ``review_skill``).
+
+    Raises
+    ------
+    ValueError
+        If the repo's prompt file is missing or lacks a placeholder.
+    """
+    blocks = prompt_blocks(HARNESS_MD.read_text())
+    own = fallback_prompt_path(config_path, adapter)
+    skill = adapter.review_skill
+    values = {"range": range_, "issue": issue, "skill": skill.name if skill else ""}
+
+    def request(opening: str) -> str:
+        parts = (_fill(opening.strip(), values), blocks[_RULES], blocks[_CONTRACT])
+        return "\n\n".join(parts)
+
+    return {
+        "skill": request(blocks[_BRIEF]) if skill else None,
+        "prompt": request(own.read_text() if own else blocks[_INSTRUCTIONS]),
+    }
+
+
+def extract_findings(text: str) -> list[dict[str, Any]]:
+    """Read the one findings array in a reviewer's reply.
+
+    Text around a non-empty array is tolerated. An empty array is a clean round only
+    when it is the whole reply: next to anything else, the reviewer may have written
+    its findings as prose and then added ``[]``.
+
+    Parameters
+    ----------
+    text : str
+        The reviewer's raw reply.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        The validated findings, without dispositions.
+
+    Raises
+    ------
+    ValueError
+        If there is no findings array, more than one different array, a malformed
+        finding, or an empty array beside other text.
+    """
+    arrays: list[list[dict[str, Any]]] = []
+    decoder = json.JSONDecoder()
+    at = text.find("[")
+    while at != -1:
+        try:
+            value, end = decoder.raw_decode(text, at)
+        except json.JSONDecodeError:
+            end = at + 1
+        else:
+            if all(isinstance(item, dict) for item in value) and value not in arrays:
+                arrays.append(value)
+        at = text.find("[", end)
+    if not arrays:
+        raise ValueError("no findings array in the reviewer's reply")
+    if len(arrays) > 1:
+        raise ValueError(
+            f"ambiguous: {len(arrays)} different findings arrays in the reply"
+        )
+    if not arrays[0]:
+        fenced = _FENCED_RE.fullmatch(text.strip())
+        if (fenced.group(1) if fenced else text).strip() != "[]":
+            raise ValueError(
+                "an empty findings array must be the whole reply: the text around it "
+                "may hold findings"
+            )
+    return validate_findings(arrays[0], dispositions=False)
+
+
+def fetch_issue(number: str, repo: str, gh: Callable[[Sequence[str]], Any]) -> str:
+    """Return the linked issue's title and body for a request.
+
+    Parameters
+    ----------
+    number : str
+        The issue number, or ``none``.
+    repo : str
+        Repository as ``owner/name``.
+    gh : Callable
+        Runs ``gh`` and returns its parsed JSON.
+
+    Returns
+    -------
+    str
+        ``<title>``, a blank line, then ``<body>``; or ``none``.
+    """
+    if number == "none":
+        return "none"
+    issue = gh(["issue", "view", number, "--repo", repo, "--json", "title,body"])
+    return f"{issue['title']}\n\n{issue['body']}".strip()
+
+
+def _load_local(config: Path) -> ReviewerAdapter:
+    """Return the active adapter, refusing one that isn't local."""
+    try:
+        adapter = load_reviewer(config)
+    except NoActiveReviewer as exc:
+        raise ValueError(str(exc)) from exc
+    if adapter.kind != "local":
+        raise ValueError(
+            f"{config}: the active reviewer, {adapter.key}, is a PR reviewer; "
+            "harness_review.py is for a local adapter"
+        )
+    return adapter
+
+
+def _stderr(exc: subprocess.CalledProcessError) -> str:
+    return str(exc.stderr or "").strip()[-500:]
+
+
+def _plan(args: argparse.Namespace, gh: Callable[[Sequence[str]], Any]) -> Any:
+    """Return the ``plan`` result: the configured engines and their requests."""
+    try:
+        adapter = _load_local(args.config)
+        issue = fetch_issue(args.issue, args.repo, gh)
+        requests = build_requests(
+            adapter, range_=args.range, issue=issue, config_path=args.config
+        )
+    except subprocess.CalledProcessError as exc:
+        return {
+            "status": "failed",
+            "detail": f"could not read issue {args.issue}: {_stderr(exc)}",
+        }
+    except (FileNotFoundError, ValueError) as exc:
+        return {"status": "config_error", "detail": str(exc)}
+    skill = adapter.review_skill
+    return {
+        "status": "planned",
+        "skill": skill._asdict() if skill else None,
+        "requests": requests,
+    }
+
+
+def _parse(args: argparse.Namespace) -> Any:
+    """Return the ``parse`` result: the reply's findings, or why it has none."""
+    try:
+        findings = extract_findings(args.reply.read_text())
+    except (OSError, ValueError) as exc:
+        return {"status": "failed", "detail": str(exc)}
+    return {"status": "reviewed", "findings": findings}
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    gh: Callable[[Sequence[str]], Any] = _gh_json,
+) -> int:
+    """Run one subcommand and print its result as JSON.
+
+    Parameters
+    ----------
+    argv : Sequence[str] or None
+        Command-line arguments, or ``None`` for ``sys.argv``.
+    gh : Callable
+        Runs ``gh`` and returns its parsed JSON (injected by the tests).
+
+    Returns
+    -------
+    int
+        The result's exit code.
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser("plan", help="print each engine's request")
+    plan.add_argument("--repo", required=True, help="owner/name")
+    plan.add_argument("--range", required=True, help="the round's commits, A..B")
+    plan.add_argument("--issue", required=True, help="the linked issue, or none")
+    plan.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parse = commands.add_parser("parse", help="read a reviewer's raw reply")
+    parse.add_argument("reply", type=Path, help="a file holding the raw reply")
+    args = parser.parse_args(argv)
+    result = _plan(args, gh) if args.command == "plan" else _parse(args)
+    print(json.dumps(result, indent=2))
+    return EXIT_CODES[result["status"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
