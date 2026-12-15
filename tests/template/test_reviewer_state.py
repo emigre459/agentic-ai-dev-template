@@ -2471,29 +2471,45 @@ def test_an_empty_review_after_the_request_does_not_put_it_on_head(
 
 
 def test_collect_state_with_the_shipped_config_reports_no_reviewer(
-    monkeypatch: Any, capsys: Any
+    monkeypatch: Any, capsys: Any, tmp_path: Path
 ) -> None:
-    """The template ships ``"active": null``; every new path must run cleanly on it.
+    """``"active": null`` and every shipped PR adapter must run cleanly.
 
-    ``main`` on the shipped config reports no reviewer and calls GitHub not at all,
-    and each adapter the shipped config declares runs the incremental, window and
-    on-head paths on an untouched PR without raising.
+    ``main`` on a config with ``"active": null`` reports no reviewer and calls
+    GitHub not at all, and each PR-round adapter the shipped config declares runs
+    the incremental, window and on-head paths on an untouched PR without raising.
+    The template ships the local ``harness`` adapter active (#164); its state is
+    covered in test_harness_reviewer.py.
     """
 
     def _no_gh(args: list[str]) -> Any:
         raise AssertionError(f"no reviewer is active, yet gh was called: {args}")
 
+    shipped = json.loads(reviewer_state.DEFAULT_CONFIG_PATH.read_text())
+    assert shipped["active"] == "harness"
+    null_config = tmp_path / "pr-reviewer.json"
+    null_config.write_text(json.dumps({**shipped, "active": None}))
     monkeypatch.setattr(reviewer_state, "_gh_json", _no_gh)
     monkeypatch.setattr(
-        sys, "argv", ["reviewer_state.py", "--repo", "owner/repo", "--pr", "1"]
+        sys,
+        "argv",
+        [
+            "reviewer_state.py",
+            "--repo",
+            "owner/repo",
+            "--pr",
+            "1",
+            "--config",
+            str(null_config),
+        ],
     )
     reviewer_state.main()
     out = json.loads(capsys.readouterr().out)
     assert out["reviewer"] is None and out["configured"] is False
 
-    shipped = json.loads(reviewer_state.DEFAULT_CONFIG_PATH.read_text())
-    assert shipped["active"] is None
-    for key in shipped["reviewers"]:
+    for key, entry in shipped["reviewers"].items():
+        if entry.get("kind", "pr") != "pr":
+            continue
         calls: list[str] = []
         monkeypatch.setattr(reviewer_state, "_gh_json", _fake_gh([], [], calls))
         state = reviewer_state.collect_state("owner/repo", 1, load_reviewer(key=key))

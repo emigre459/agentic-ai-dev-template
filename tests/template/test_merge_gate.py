@@ -759,6 +759,28 @@ def fake_gh(monkeypatch: pytest.MonkeyPatch) -> Any:
     return install
 
 
+_SHIPPED_CONFIG = reviewer_state.DEFAULT_CONFIG_PATH
+
+
+@pytest.fixture(autouse=True)
+def _no_reviewer_by_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Point the default config at a copy of the shipped one with ``"active": null``.
+
+    The template ships the harness reviewer active (#164). Most tests here exercise
+    the gate's CI, merge-state, thread and human halves, which a config with no
+    reviewer isolates; the reviewer halves pass an explicit ``_config`` (or
+    ``_SHIPPED_CONFIG``). Its own directory, so ``_config``'s file can't clash.
+    """
+    path = tmp_path_factory.mktemp("default-config") / "pr-reviewer.json"
+    path.write_text(
+        json.dumps({**json.loads(_SHIPPED_CONFIG.read_text()), "active": None})
+    )
+    monkeypatch.setattr(reviewer_state, "DEFAULT_CONFIG_PATH", path)
+    monkeypatch.setattr(human_review, "DEFAULT_CONFIG_PATH", path)
+
+
 def _config(tmp_path: Path, active: str | None) -> Path:
     config = json.loads(reviewer_state.DEFAULT_CONFIG_PATH.read_text())
     config["active"] = active
@@ -833,10 +855,10 @@ def test_no_check_name_or_ruleset_id_is_hard_coded() -> None:
             assert str(check["integration_id"]) not in source
 
 
-def test_the_shipped_config_skips_the_reviewer_half(
+def test_a_config_with_no_reviewer_skips_the_reviewer_half(
     fake_gh: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``.github/pr-reviewer.json`` ships ``"active": null``."""
+    """``"active": null`` (the default config in these tests) has no reviewer half."""
 
     def never(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("the reviewer half must be skipped")
@@ -848,6 +870,24 @@ def test_the_shipped_config_skips_the_reviewer_half(
     assert verdict["blockers"] == []
     assert verdict["info"]["reviewer"] is None
     assert verdict["info"]["required_checks"] == ["ci / lint", "ci / tests"]
+
+
+def test_the_shipped_config_gates_on_the_harness_final_round(
+    fake_gh: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The template ships the harness reviewer: a head with no final round blocks."""
+    assert json.loads(_SHIPPED_CONFIG.read_text())["active"] == "harness"
+    monkeypatch.setattr(
+        reviewer_state,
+        "collect_state",
+        lambda *a, **k: {"verdict": "none", "local_review": {"head_final": None}},
+    )
+    fake_gh()
+    verdict = merge_gate.collect_and_evaluate(REPO, 1, config_path=_SHIPPED_CONFIG)
+    assert verdict["mergeable"] is False
+    assert verdict["blockers"][0].startswith(
+        "Harness reviewer has no final round on the current head"
+    )
 
 
 def test_collect_reads_threads_checks_and_statuses_on_every_page(
