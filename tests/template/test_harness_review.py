@@ -146,7 +146,9 @@ def test_brackets_inside_a_string_do_not_end_the_array() -> None:
     assert harness_review.extract_findings(f"ok {json.dumps([finding])}") == [finding]
 
 
-@pytest.mark.parametrize("text", ["[]", " \n[]\n", "```json\n[]\n```", "```\n[]\n```"])
+@pytest.mark.parametrize(
+    "text", ["[]", " \n[]\n", "[ ]", "[\n]", "```json\n[]\n```", "```\n[\n]\n```"]
+)
 def test_an_empty_array_alone_is_a_clean_round(text: str) -> None:
     assert harness_review.extract_findings(text) == []
 
@@ -375,7 +377,7 @@ def test_the_notes_document_the_engine_keys_and_flag() -> None:
     ):
         assert phrase in config, phrase
     recording = _section(harness_review.HARNESS_MD, "## Recording a round")
-    assert "--engine" in recording and "did not run" in recording
+    assert "--engine" in recording and "not the configured skill" in recording
     assert "`skill:<name>`" in recording
 
 

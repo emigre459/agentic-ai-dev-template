@@ -688,7 +688,7 @@ def test_the_record_names_its_engine(tmp_path: Path) -> None:
     body = _rec_engine(tmp_path, _SKILL, engine="cli:codex")
     assert marker_of(body)["engine"] == "cli:codex"
     assert "via `cli:codex`" in body
-    assert "did not run" not in body
+    assert "configured skill" not in body
 
 
 def test_a_round_recorded_without_an_engine_claims_none(tmp_path: Path) -> None:
@@ -696,13 +696,16 @@ def test_a_round_recorded_without_an_engine_claims_none(tmp_path: Path) -> None:
     body = _rec_engine(tmp_path, _SKILL)
     assert marker_of(body)["engine"] is None
     assert "engine not stated" in body
-    assert "via" not in body and "did not run" not in body
+    assert "via" not in body and "configured skill" not in body
 
 
-def test_a_prompt_round_says_the_configured_skill_did_not_run(tmp_path: Path) -> None:
+def test_a_prompt_round_says_it_is_not_the_configured_skills(tmp_path: Path) -> None:
+    """True whether the skill was missing or ran and gave no usable reply."""
     body = _rec_engine(tmp_path, _SKILL, engine="prompt")
-    assert "(configured skill `s:review` did not run)" in body
-    assert "did not run" not in _rec_engine(tmp_path, _SKILL, engine="skill:s:review")
+    assert "via `prompt`, not the configured skill `s:review`:" in body
+    assert "configured skill" not in _rec_engine(
+        tmp_path, _SKILL, engine="skill:s:review"
+    )
 
 
 def _record_args(tmp_path: Path, *extra: str) -> list[str]:

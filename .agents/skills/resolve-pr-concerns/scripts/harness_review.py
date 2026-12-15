@@ -197,7 +197,7 @@ def extract_findings(text: str) -> list[dict[str, Any]]:
         )
     if not arrays[0]:
         fenced = _FENCED_RE.fullmatch(text.strip())
-        if (fenced.group(1) if fenced else text).strip() != "[]":
+        if "".join((fenced.group(1) if fenced else text).split()) != "[]":
             raise ValueError(
                 "an empty findings array must be the whole reply: the text around it "
                 "may hold findings"

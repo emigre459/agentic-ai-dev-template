@@ -238,8 +238,8 @@ resolve or holds no changes (its review would come back clean).
   and the comment says "engine not stated". (Changed during the build from a default of
   `prompt`: that made a forgotten flag claim the prompt ran and the skill didn't.)
 - The marker gains `"engine": "<engine>"`; the visible comment line gains "via
-  `<engine>`" and, for `prompt` while `review_skill` is set, "(configured skill
-  `<skill>` did not run)": true whether it was missing or failed, so `--record` needs
+  `<engine>`" and, for `prompt` while `review_skill` is set, "not the
+  configured skill `<skill>`": true whether it was missing or failed, so `--record` needs
   no reason flag. A `cli:*` round carries no note: the developer chose the CLI. `review_gate.py` and `reviewer_state.py` ignore the field (they already
   read the marker with `.get`); `reviewer_state` surfaces it on `head_final.engine`.
 

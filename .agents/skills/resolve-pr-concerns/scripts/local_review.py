@@ -493,7 +493,7 @@ def _agent_record_body(
     via = f"via {_code_span(engine)}" if engine else "engine not stated"
     if engine == "prompt" and adapter.review_skill is not None:
         skill = _code_span(adapter.review_skill.name)
-        via += f" (configured skill {skill} did not run)"
+        via += f", not the configured skill {skill}"
     lines = [
         local_review_marker(record),
         (

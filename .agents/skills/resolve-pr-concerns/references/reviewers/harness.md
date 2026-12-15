@@ -265,8 +265,8 @@ python3 <skill-dir>/scripts/local_review.py --repo <owner>/<repo> --pr <num> --r
 
 - `--engine` says what reviewed the round: `skill:<name>` or `prompt`. Always pass it;
   without it the comment says "engine not stated". It shows on the PR, and a `prompt`
-  round in a repo that configures a skill adds "(configured skill `<name>` did not
-  run)", so a fallback is never hidden.
+  round in a repo that configures a skill adds "not the configured skill `<name>`", so
+  a fallback is never hidden.
 - `--record` takes a file path (not stdin). Each finding has exactly the fields
   `severity`, `path`, `line`, `title`, `body` and `disposition`: `severity` is one of
   `blocking`, `should-fix`, `question`, `nit`, `follow-up`; `path`, `title` and
