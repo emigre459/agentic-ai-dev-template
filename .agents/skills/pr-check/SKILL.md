@@ -17,9 +17,7 @@ python3 <skill-dir>/scripts/single_flight.py suite -- make pr_check
 ```
 
 With skills installed in the canonical `.agents/skills/` (Claude Code reads it through
-the `.claude/skills` symlink), that dir is `.agents/skills/pr-check`: run
-the command from the repo root with that relative path, the one this skill's
-`allowed-tools` entry names, and it needs no permission prompt.
+the `.claude/skills` symlink), that dir is `.agents/skills/pr-check`: run the command from the repo root as `python3 .agents/skills/pr-check/scripts/single_flight.py suite -- make pr_check`, the exact command this skill's `allowed-tools` names (an absolute skill path matches no allow entry and prompts); if it still prompts, add that command to the repo's `.claude/settings.json` `permissions.allow`.
 
 While it waits it names the session holding the lock. With `SINGLE_FLIGHT=0` it
 runs unlocked, the same as `make pr_check` run directly.

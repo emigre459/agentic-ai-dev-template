@@ -66,11 +66,32 @@ def test_each_lock_copy_is_pre_approved_by_its_skill(copy: str) -> None:
     (never a ``*single_flight.py`` wildcard, which would allow a planted script).
     Only Claude Code honours a skill's ``allowed-tools``, and only for the turn
     that invokes it: the ``.agents/hooks`` command gate and other harnesses read
-    the repo's settings, so the release notes tell downstream repos to add the
-    allow entries too.
+    the repo's settings. So each skill also states the exact command and says to
+    add it to ``.claude/settings.json`` if it prompts (next test).
     """
     skill = copy.split("/")[2]
     allowed = str(_frontmatter(skill).get("allowed-tools", ""))
     expected = f"Bash(python3 {copy} suite -- make pr_check)"
     assert expected in allowed, f"add {expected!r} to {skill}'s allowed-tools"
     assert "*single_flight.py" not in allowed
+
+
+@pytest.mark.parametrize(
+    "copy",
+    COPY_GROUPS["single-flight"],
+    ids=[path.split("/")[2] for path in COPY_GROUPS["single-flight"]],
+)
+def test_each_lock_skill_states_the_exact_relative_command(copy: str) -> None:
+    """The body pins the repo-root relative command its allow entries match.
+
+    ``<skill-dir>`` filled with an absolute base directory (``${CLAUDE_SKILL_DIR}``,
+    or a ``.claude/skills`` symlink path) matches no exact-command allow entry, so
+    the gate would prompt. A downstream repo's settings don't gain the entry with a
+    skills bump, so the skill also says where to add it.
+    """
+    skill = copy.split("/")[2]
+    lines = (_REPO / _SKILLS / skill / "SKILL.md").read_text().splitlines()
+    body = " ".join("\n".join(lines[lines.index("---", 1) + 1 :]).split())
+    assert f"`python3 {copy} suite -- make pr_check`" in body, skill
+    assert "from the repo root" in body, skill
+    assert "`.claude/settings.json` `permissions.allow`" in body, skill
