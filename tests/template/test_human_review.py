@@ -552,7 +552,7 @@ def test_standing_requests_reads_every_page_of_reviews(
 def test_no_config_excludes_only_github_bots(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """With no reviewer configured (Step 1b), a plain user is human whatever its name."""
+    """With no reviewer config at all, a plain user is human whatever its name."""
     monkeypatch.setattr(human_review, "DEFAULT_CONFIG_PATH", tmp_path / "absent.json")
     assert human_review.load_bot_logins(None) == frozenset()
     lookalike = _comment(8, {"login": "review-bot", "type": "User"}, "lint nit")

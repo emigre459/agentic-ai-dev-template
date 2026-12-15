@@ -1,5 +1,5 @@
 {
-  "active": null,
+  "active": "harness",
   "review_rounds": {
     "max_incremental_before_final": 1,
     "max_incremental_after_final": 3,
@@ -9,6 +9,11 @@
     "local_rounds_per_change_request": 2
   },
   "reviewers": {
+    "harness": {
+      "kind": "local",
+      "display_name": "Harness reviewer",
+      "notes": null
+    },
     "bugbot": {
       "display_name": "Cursor Bugbot",
       "check_name": "Cursor Bugbot",

@@ -16,7 +16,9 @@ Blockers, all gathered in one call:
 - **Reviewer** (``reviewer_state``, the reviewer named in
   ``.github/pr-reviewer.json``): a verdict on the head, the final full review, and
   no open reviewer finding. A reviewer with a local review needs no verdict on a
-  head moved after its final full review. With ``"active": null`` (or no config at
+  head moved after its final full review. A local (harness) adapter has no trigger
+  comment: the half is green when a writer's final round on the head has every
+  finding answered. With ``"active": null`` (or no config at
   all) this half is skipped.
 - **Humans** (``human_review``): a standing request for changes blocks until that
   reviewer's own new review clears it. Unresolved review threads block only while

@@ -152,11 +152,16 @@ THEN run, in order:
   on organization-owned repos (public, or private on Enterprise Cloud); on any
   other repo the script prints a "no merge queue" notice, skips the rule, and PRs
   merge directly as before.
-- Tell the user the template ships with **no automated PR reviewer active**
-  (`"active": null` in `.github/pr-reviewer.json`), so the agent skills fall
-  back to a local subagent review and never post reviewer trigger comments. If
-  the new repo has a reviewer subscription, enable it — it is configured
-  per-repo, not inherited from the template:
+- Tell the user the template ships with the **harness reviewer** active
+  (`"active": "harness"` in `.github/pr-reviewer.json`): the coding agent reviews
+  each PR with its own fresh-context subagents and records every round on the PR
+  (`.agents/skills/resolve-pr-concerns/references/reviewers/harness.md`), with no
+  reviewer app and no trigger comments. Once `review-gate` is a required check,
+  every PR needs a round recorded by a writer's agent: Dependabot and Renovate PRs,
+  PRs a GitHub App opens outside the skills-update lane, and PRs pushed without an
+  agent stay red until a writer's agent records one. If the new repo has a reviewer
+  subscription, switch to it — it is configured per-repo, not inherited from the
+  template:
     1. Install the reviewer's GitHub App on the repo and enable the repo on the
        vendor's side. For Cursor Bugbot: approve the Cursor app
        (https://github.com/apps/cursor/installations), then enable the repo at
@@ -166,9 +171,9 @@ THEN run, in order:
        `.agents/skills/resolve-pr-concerns/references/reviewers/coderabbit.md`.
     2. Set `"active"` in `.github/pr-reviewer.json` to that adapter's key
        (`"bugbot"` or `"coderabbit"`).
-  Once reviews arrive, the user can add the vendor-neutral `review-gate` status
-  to the `main` ruleset's required checks — never the reviewer's own check (see
-  `.agents/skills/resolve-pr-concerns/references/reviewers/`).
+  With either reviewer, once reviews arrive, the user can add the vendor-neutral
+  `review-gate` status to the `main` ruleset's required checks — never a reviewer
+  app's own check (see `.agents/skills/resolve-pr-concerns/references/reviewers/`).
 
 Do not use implicit GitHub repository detection for any mutation. Do not invent
 settings, skip confirmation prompts, or continue after a preflight failure.
@@ -286,8 +291,11 @@ names no file is rejected.
 }
 ```
 
-(An adapter needs every field the shipped `bugbot` and `coderabbit` entries have; the
-fragment shows only the new ones.)
+(A reviewer-app adapter, `"kind": "pr"` or no `kind`, needs every field the shipped
+`bugbot` and `coderabbit` entries have; the fragment shows only the new ones. A
+`"kind": "local"` adapter, like the shipped `harness` one, takes only `kind`,
+`display_name` and `notes`; see
+`.agents/skills/resolve-pr-concerns/references/reviewers/harness.md`.)
 
 `review_rounds` caps how many review rounds a PR gets around its one final full
 review. A misspelled key or a negative value fails loudly.
@@ -297,8 +305,8 @@ review. A misspelled key or a negative value fails loudly.
 | `max_incremental_before_final` | 1 | PR incremental reviews (the trigger comment) before the final full review |
 | `max_incremental_after_final` | 3 | PR incremental reviews after it |
 | `max_fix_iterations` | 5 | The fix loop's passes |
-| `max_local_before_final` | 3 | Local review rounds before the final full review (a reviewer with `local_review`) |
-| `max_local_after_final` | 3 | Local review rounds after it |
+| `max_local_before_final` | 3 | Local review rounds before the final full review (a reviewer with `local_review`). For the harness adapter: incremental rounds before its first final round; a final round is never refused for budget |
+| `max_local_after_final` | 3 | Local review rounds after it. For the harness adapter: incremental rounds after its first final round; a final round is never refused for budget |
 | `local_rounds_per_change_request` | 2 | Local rounds each human change request submitted after the final full review adds to the after-final cap |
 
 An adapter's optional `completion_signals` list says which GitHub records show a

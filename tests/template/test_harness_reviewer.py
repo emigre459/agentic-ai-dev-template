@@ -470,6 +470,53 @@ def test_a_follow_up_disposition_counts_as_answered(tmp_path: Path) -> None:
     assert "— follow-up: #12" in fake.posted[0]
 
 
+def test_a_finding_title_mentions_and_links_nobody(tmp_path: Path) -> None:
+    """A title like ``@pytest.mark.timeout`` must not notify a GitHub user."""
+    fake = _Fake()
+    title = "Missing @someone's `@pytest.mark.timeout` (see #12)"
+    follow = dict(_FIX, title=title, disposition="follow-up: #34")
+    _, code = _rec(tmp_path, fake, [follow], final=True)
+    assert code == 0
+    line = next(x for x in fake.posted[0].splitlines() if x.startswith("- **"))
+    # Everything between the path span and the disposition is the title span.
+    shown = line.split("`src/a.py:12` ", 1)[1].rsplit(" — ", 1)[0]
+    assert shown.startswith("``") and shown.endswith("``")
+    assert title in shown
+    # The disposition link to the follow-up issue still works.
+    assert line.endswith("— follow-up: #34")
+
+
+def test_a_reason_and_a_path_mention_nobody_and_keep_their_span(
+    tmp_path: Path,
+) -> None:
+    fake = _Fake()
+    wont = dict(
+        _FIX,
+        path="src/we`ird.py",
+        disposition="won't fix: @someone covered this",
+    )
+    _, code = _rec(tmp_path, fake, [wont], final=True)
+    assert code == 0
+    line = next(x for x in fake.posted[0].splitlines() if x.startswith("- **"))
+    assert "— won't fix: `@someone covered this`" in line
+    assert "``src/we`ird.py:12``" in line
+
+
+def test_the_record_mismatch_advice_differs_from_the_command_run_one(
+    tmp_path: Path,
+) -> None:
+    """Pushing fix commits then re-recording would record against the wrong head."""
+    fake = _Fake(local_head="9" * 40)
+    result, _ = _rec(tmp_path, fake, final=True)
+    detail = result["detail"]
+    assert "rerun the review on the new head" in detail
+    assert "record from the reviewed head" in detail
+    run_detail = local_review._mismatch(_adapter(tmp_path), 7, HEAD, "9" * 40)[0][
+        "detail"
+    ]
+    assert "rerun the review" not in run_detail and detail != run_detail
+
+
 def test_record_on_a_pr_adapter_directly_is_a_usage_error() -> None:
     fake = _Fake()
     _, code = local_review.record(
@@ -664,10 +711,10 @@ def test_gate_marks_an_inline_final_round() -> None:
     assert status == "success" and text.endswith(" (inline)")
 
 
-def test_gate_on_a_moved_head_names_the_new_head() -> None:
-    # collect_local_state finds no final on HEAD (the final was on OLD).
-    state = _gstate(None)
-    state["head_sha"] = HEAD
+def test_gate_on_a_moved_head_names_the_new_head(tmp_path: Path) -> None:
+    # The PR head moved to HEAD after a clean final round on OLD: the real state
+    # path drops the old round, and the gate names the new head, not the old one.
+    state = _state(tmp_path, [_final_comment(0, head=OLD)])
     status, text = review_gate.gate_status(state)
     assert status == "failure" and HEAD[:7] in text and OLD[:7] not in text
 

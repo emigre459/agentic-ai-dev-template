@@ -223,7 +223,7 @@ def test_missing_explicit_config_fails_hard(tmp_path: Path) -> None:
 
 
 def test_repo_without_a_reviewer_config_still_settles(tmp_path: Path) -> None:
-    """resolve-pr-concerns Step 1b supports repos with no reviewer configured.
+    """resolve-pr-concerns supports repos with no reviewer configured.
 
     With no default config the script must still settle CI (no expected reviewer
     bot), and say so, rather than exit before polling anything.
@@ -726,7 +726,8 @@ def test_a_bad_mergestate_poll_sec_is_a_usage_error(
 
 
 def test_the_shipped_config_waits_on_ci_only(tmp_path: Path) -> None:
-    assert json.loads(_CONFIG.read_text())["active"] is None
+    """The template ships the harness reviewer: no bot to wait for (#164)."""
+    assert json.loads(_CONFIG.read_text())["active"] == "harness"
     result = _cli(
         tmp_path,
         {"checks": [LINT_PASS]},
@@ -736,7 +737,8 @@ def test_the_shipped_config_waits_on_ci_only(tmp_path: Path) -> None:
         "600",
     )
     assert result.returncode == 0, result.stderr
-    assert "no PR reviewer active" in result.stderr
+    assert "the active reviewer is Harness reviewer" in result.stderr
+    assert "local_review.py" in result.stderr
     assert "REVIEWER:" not in result.stderr
     assert "not yet registered" not in result.stderr
 
@@ -746,7 +748,7 @@ def test_the_shipped_config_still_lists_unresolved_findings(harness: Harness) ->
     result = harness.run(REPO, "--config", str(_CONFIG))
     assert result.returncode == 0, result.stderr
     assert "  - octocat src/app/main.py:3 — body" in result.stdout
-    # No reviewer: nothing to wait for, so no review read and no settle note.
+    # No bot reviewer: nothing to wait for, so no review read and no settle note.
     assert harness.gh_calls("api", f"repos/{REPO}/pulls/1/reviews") == []
     assert "may still be settling" not in result.stderr
     assert harness.state_calls == []

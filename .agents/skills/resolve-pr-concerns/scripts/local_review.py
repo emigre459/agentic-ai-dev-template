@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess  # nosec B404 -- fixed git/gh argv or the repo's own config
 import sys
 import time
@@ -409,7 +410,7 @@ def _confirmed_head(deps: Deps, repo: str, pr: int) -> tuple[str, str, str]:
 
 
 def _mismatch(
-    adapter: ReviewerAdapter, pr: int, head: str, local: str
+    adapter: ReviewerAdapter, pr: int, head: str, local: str, *, recording: bool = False
 ) -> tuple[dict[str, Any], int]:
     """Return the ``head_mismatch`` result for a local HEAD that isn't the PR head.
 
@@ -423,20 +424,58 @@ def _mismatch(
         The PR's head sha.
     local : str
         The local HEAD sha.
+    recording : bool
+        The ``--record`` path. A round is recorded before its fixes are committed,
+        so "push, then record again" would record it against the wrong head; the
+        advice says to record from the reviewed head or rerun the review instead.
 
     Returns
     -------
     tuple[dict[str, Any], int]
         The JSON result and its exit code.
     """
+    if recording:
+        advice = (
+            "if you committed fixes after the review, record from the reviewed "
+            "head (or rerun the review on the new head); if the PR head is just "
+            "behind, push and record again"
+        )
+    else:
+        advice = "push your commits (or check out the PR branch), then run this again"
     return _result(
         adapter,
         "head_mismatch",
-        f"local HEAD {local[:7]} is not PR #{pr}'s head {head[:7]}: push your "
-        "commits (or check out the PR branch), then run this again",
+        f"local HEAD {local[:7]} is not PR #{pr}'s head {head[:7]}: {advice}",
         head=head,
         local_head=local,
     )
+
+
+def _code_span(text: str) -> str:
+    """Return ``text`` in an inline code span that no backtick inside it can close.
+
+    GitHub doesn't notify an ``@login`` or link a ``#12`` inside a code span, so a
+    finding title can't mention or link anybody. The fence is one backtick longer
+    than the longest run of backticks in the text.
+    """
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _disposition_text(disposition: str) -> str:
+    """Return a disposition for the comment: its prefix raw, its free text in a span.
+
+    ``won't fix: <reason>`` keeps the prefix and spans the reason, so a reason with
+    an ``@login`` mentions nobody; ``follow-up: #N`` stays raw so the issue link
+    works (any text after the number is spanned); ``fix`` is plain.
+    """
+    match = re.match(r"(won't fix:\s*|follow-up:\s*#\d+\b\s*)(.*)$", disposition)
+    if match is None:
+        return disposition
+    prefix, rest = match.groups()
+    return prefix + (_code_span(rest) if rest else "")
 
 
 def _agent_record_body(
@@ -458,8 +497,8 @@ def _agent_record_body(
     for finding in findings[:_MAX_LISTED]:
         where = finding["path"] + (f":{finding['line']}" if finding["line"] else "")
         lines.append(
-            f"- **{finding['severity']}** `{where}` {finding['title']} — "
-            f"{finding['disposition']}"
+            f"- **{finding['severity']}** {_code_span(where)} "
+            f"{_code_span(finding['title'])} — {_disposition_text(finding['disposition'])}"
         )
     if len(findings) > _MAX_LISTED:
         lines.append(f"- …and {len(findings) - _MAX_LISTED} more")
@@ -528,7 +567,7 @@ def record(
     try:
         head, base_ref, local = _confirmed_head(deps, repo, pr)
         if local != head:
-            return _mismatch(adapter, pr, head, local)
+            return _mismatch(adapter, pr, head, local, recording=True)
         comments = deps.gh(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate"])
         reviews = deps.gh(["api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"])
     except subprocess.CalledProcessError as exc:
