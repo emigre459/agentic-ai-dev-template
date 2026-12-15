@@ -14,63 +14,44 @@ command-line arguments; otherwise uses the given arguments. Prints one
 once per matching category. This is an informational scan, not a gate: it
 always exits 0, whether or not anything matched.
 """
-
 import re
 import sys
 
 CATEGORIES = [
-    (
-        "migrations/schema",
-        [
-            r"(^|/)migrations/",
-            r"(^|/)alembic/",
-            r"(^|/)db/migrate/",
-            r"\.sql$",
-        ],
-    ),
-    (
-        "secrets/env",
-        [
-            r"(^|/)\.env(\..*)?$",
-            r"secret",
-            r"credential",
-            r"password",
-        ],
-    ),
-    (
-        "auth/security/permissions",
-        [
-            r"auth",
-            r"security",
-            r"permission",
-            r"acl",
-        ],
-    ),
-    (
-        "dependency lockfiles",
-        [
-            r"\.lock$",
-            r"(^|/)package-lock\.json$",
-            r"requirements.*\.txt$",
-            r"(^|/)go\.sum$",
-        ],
-    ),
-    (
-        "CI/CD & infra",
-        [
-            r"(^|/)\.github/workflows/",
-            r"(^|/)Dockerfile",
-            r"(^|/)docker-compose",
-            r"\.tf$",
-        ],
-    ),
-    (
-        "repo settings",
-        [
-            r"(^|/)\.github/repo-settings/",
-            r"(^|/)CODEOWNERS$",
-        ],
-    ),
+    ("migrations/schema", [
+        r"(^|/)migrations/",
+        r"(^|/)alembic/",
+        r"(^|/)db/migrate/",
+        r"\.sql$",
+    ]),
+    ("secrets/env", [
+        r"(^|/)\.env(\..*)?$",
+        r"secret",
+        r"credential",
+        r"password",
+    ]),
+    ("auth/security/permissions", [
+        r"auth",
+        r"security",
+        r"permission",
+        r"acl",
+    ]),
+    ("dependency lockfiles", [
+        r"\.lock$",
+        r"(^|/)package-lock\.json$",
+        r"requirements.*\.txt$",
+        r"(^|/)go\.sum$",
+    ]),
+    ("CI/CD & infra", [
+        r"(^|/)\.github/workflows/",
+        r"(^|/)Dockerfile",
+        r"(^|/)docker-compose",
+        r"\.tf$",
+    ]),
+    ("repo settings", [
+        r"(^|/)\.github/repo-settings/",
+        r"(^|/)CODEOWNERS$",
+    ]),
 ]
 
 _COMPILED = [

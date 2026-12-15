@@ -53,7 +53,6 @@ all the writing judgment (what to explain, which diagrams to draw) still belongs
 to the LLM following the explain-diff skill, same as before — this just removes
 the repetitive part.
 """
-
 import argparse
 import datetime
 import html
@@ -119,15 +118,13 @@ def render(spec: dict) -> str:
     quiz = spec.get("quiz", [])
 
     toc_items = "\n".join(
-        f'  <li><a href="#{html.escape(s["id"])}">{html.escape(s["heading"])}</a></li>'
-        for s in sections
+        f'  <li><a href="#{html.escape(s["id"])}">{html.escape(s["heading"])}</a></li>' for s in sections
     )
     if quiz:
         toc_items += '\n  <li><a href="#quiz">Quiz</a></li>'
 
     body_sections = "\n\n".join(
-        f'<h2 id="{html.escape(s["id"])}">{html.escape(s["heading"])}</h2>\n{s["html"]}'
-        for s in sections
+        f'<h2 id="{html.escape(s["id"])}">{html.escape(s["heading"])}</h2>\n{s["html"]}' for s in sections
     )
 
     quiz_html = ""
@@ -141,21 +138,13 @@ def render(spec: dict) -> str:
                 opt_id = f"quiz-q{qi}-opt{oi}"
                 is_correct = o["correct"] is True
                 feedback_cls = "correct" if is_correct else "incorrect"
-                feedback_text = (
-                    "✅ Correct."
-                    if is_correct
-                    else "❌ Not quite — reread the section above."
-                )
+                feedback_text = "✅ Correct." if is_correct else "❌ Not quite — reread the section above."
                 opts.append(
                     f'<input type="radio" name="quiz-q{qi}" id="{opt_id}" class="quiz-radio">\n'
                     f'<label for="{opt_id}" class="quiz-opt">{html.escape(o["text"])}</label>\n'
                     f'<div class="feedback {feedback_cls}">{feedback_text}</div>'
                 )
-            blocks.append(
-                f'<div class="quiz-q">\n<p><strong>{html.escape(q["question"])}</strong></p>\n'
-                + "\n".join(opts)
-                + "\n</div>"
-            )
+            blocks.append(f'<div class="quiz-q">\n<p><strong>{html.escape(q["question"])}</strong></p>\n' + "\n".join(opts) + "\n</div>")
         quiz_html = '<h2 id="quiz">Quiz</h2>\n\n' + "\n\n".join(blocks)
 
     return f"""<!DOCTYPE html>
@@ -188,9 +177,7 @@ def render(spec: dict) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("spec", type=Path, help="path to the JSON content spec")
     ap.add_argument("-o", "--output", type=Path, default=None, help="output HTML path")
     args = ap.parse_args()
@@ -206,16 +193,12 @@ def main():
         sys.exit(f"render.py: spec {args.spec} is not valid JSON: {exc}")
 
     if not isinstance(spec, dict) or "title" not in spec:
-        sys.exit(
-            f'render.py: spec {args.spec} must be a JSON object with a "title" key'
-        )
+        sys.exit(f"render.py: spec {args.spec} must be a JSON object with a \"title\" key")
 
     try:
         out_html = render(spec)
     except (KeyError, TypeError) as exc:
-        sys.exit(
-            f"render.py: malformed spec {args.spec}: missing or invalid field {exc}"
-        )
+        sys.exit(f"render.py: malformed spec {args.spec}: missing or invalid field {exc}")
 
     if args.output:
         out_path = args.output
