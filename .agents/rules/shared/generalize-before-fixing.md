@@ -14,15 +14,17 @@ a level.
 
 1. **Build so separate PRs can merge independently.** Avoid shared append-at-the-end
    lists, hand-incremented counters and tests that assert exact counts. Use one file
-   per unit or sorted entries, and test the rule rather than the count. Before an epic
-   of many similar PRs, check that two of them merge cleanly in either order.
+   per unit or sorted entries, and test the rule rather than the count. When planning
+   an epic of similar cards, name the file each card would edit; if several would
+   append to the same list or counter, make the first card restructure it.
    - *Case:* five similar PRs each appended an entry to the same registry list and
      bumped the same count assertion. Nine of ten pairs conflicted, and every merge
      reset the others' approvals. Separately, two open PRs both bumped a
      hand-incremented version constant to the same number.
 2. **Fix the rule, not the instance.** When a finding comes in, name the rule it
-   breaks and look for every place that rule lives. On the second similar finding,
-   stop patching and fix it in one shared place.
+   breaks and look for every place that rule lives. Fix the finding in hand. On the
+   second similar finding, propose the fix in one shared place: in this PR if it
+   touches only files the PR already changes, otherwise as a follow-up card.
    - *Case:* about 20 review fixes on one module each restated the same invariant
      ("resolve a name to exactly one record, whatever the order") for a different
      item kind. One shared resolver would have closed them all.
@@ -30,13 +32,14 @@ a level.
    the adapter that owns it; a per-customer or per-deployment exception belongs in
    that deployment's config. A shared step never hard-codes one source's format or
    copies a fact another module owns.
-   - *Case:* a shared step hard-coded one upstream's series-name format while the
+   - *Case:* a shared step hard-coded one upstream's naming format while the
      upstream module emitted a different one, so the match silently never fired.
-4. **Prefer the right fix when it is one or two cards.** "Fastest path" usually means
-   fastest to build, not cheapest overall.
+4. **Prefer the right fix when it costs at most one or two cards' worth of work**
+   (amend an existing card before adding one). "Fastest path" usually means fastest
+   to build, not cheapest overall.
    - Match on structure, not names, when the structure already holds the answer.
-   - Prefer methods that work on inputs you haven't seen: start from general signals
-     and let tuned rules refine them, rather than rules fit to the cases in hand.
+   - Prefer logic that handles inputs you haven't seen over special cases fit to the
+     examples in hand.
 
 ## Checklist before filing a card or writing a fix
 
@@ -47,9 +50,10 @@ a level.
 - Is the quick option quick only to build?
 - Would this work on an input we haven't seen yet?
 
-If an answer points at a broader fix, file or build that one, or say in the card why
-the narrow fix is right for now. A broader fix found in the middle of a PR goes in a
+If an answer points at a broader fix, propose it to the user (a card goes under an
+epic, per `no-orphan-issues.md`), or say in the card's out-of-scope bullet why the
+narrow fix is right for now. A broader fix found in the middle of a PR goes in a
 follow-up card, so the PR stays reviewable, unless it blocks the PR in hand.
 
-Pairs with `fail-hard-not-warn.md`: a specific copied to the wrong place often fails
-silently, and a loud failure is how you find it.
+Pairs with `fail-hard-not-warn.md`: when one module consumes another's format, make a
+mismatch raise rather than silently match nothing.
