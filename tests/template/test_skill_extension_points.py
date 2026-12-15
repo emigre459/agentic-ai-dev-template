@@ -119,9 +119,10 @@ def test_preflight_names_only_its_own_skill(skill_md: Path) -> None:
 
 
 _EDIT_VERB = r"\b(?:add|create|write|put|edit|modify|update|change|patch|fix|rewrite)\b"
-# A section citation read as a source of rules: a read word or "(" right before a
-# `references/<file>.md` path, then a section mark ("per `references/x.md` §3",
-# "(`references/x.md` §1b)"). A bare path after an edit verb still counts.
+# A section citation read as a source of rules: one of the read words below ("per",
+# "per the", "see", "read") right before a `references/<file>.md` path, then a
+# section mark ("per `references/x.md` §3"). Anything else after an edit verb still
+# counts, a parenthesised citation included.
 _READ_WORDS = ("per ", "per the ", "see ", "read ")
 _READ_CITATION = (
     "(?:"

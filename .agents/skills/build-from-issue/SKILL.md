@@ -132,7 +132,7 @@ digraph build_from_issue {
    ```
    Read the full body — particularly the `## Acceptance criteria` section (or whatever prose states "done"), which Step 7 will audit.
 
-   **A DoD card** (its labels include `definition-of-done`) is verified, not built: follow `references/definition-of-done.md` instead of Steps 1a–12 (no branch, no PR).
+   **A DoD card** (its labels include `definition-of-done`) is verified, not built: follow `references/definition-of-done.md` instead of Steps 1a–12 (no branch, no PR), with `references/kanban-conventions.md` (the board rules it cites) read alongside it.
 5. If no target issue number can be determined (none given, none in the branch name), you should already have run **Step 0** (propose next) — if you somehow reached here without a target, go back and run it now rather than asking for a bare number.
 
 ## Step 1a: Branch-Name Gate
