@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,8 @@ def _verdict(answer: Any) -> str:
         (_err(""), "unverified"),
         ({}, "unverified"),
         (None, "unverified"),
+        (json.JSONDecodeError("Expecting value", "<html>", 0), "unverified"),
+        (FileNotFoundError(2, "No such file or directory", "gh"), "unverified"),
     ],
 )
 def test_permission_maps_to_a_verdict(answer: Any, expected: str) -> None:

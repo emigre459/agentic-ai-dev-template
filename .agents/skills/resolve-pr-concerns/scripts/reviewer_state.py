@@ -2108,6 +2108,9 @@ def _lookup_writer(gh: Callable[[Sequence[str]], Any], repo: str, login: str) ->
         ]
     except subprocess.CalledProcessError:
         return "unverified"
+    except (json.JSONDecodeError, OSError):
+        # Output that isn't JSON, or no runnable gh: a failed lookup, not a refusal.
+        return "unverified"
     except (KeyError, TypeError):
         return "unverified"
     return "writer" if permission in ("admin", "write") else "not_writer"
