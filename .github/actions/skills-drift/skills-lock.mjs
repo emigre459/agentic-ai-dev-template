@@ -304,6 +304,15 @@ async function findSkillDir(root, name) {
   return null;
 }
 
+/** The fields every template lock entry for `name` has, besides its ref and hash. */
+function templateEntry(name) {
+  return {
+    source: TEMPLATE_SOURCE,
+    sourceType: 'github',
+    skillPath: `${TEMPLATE_SKILLS_DIR}/${name}/SKILL.md`,
+  };
+}
+
 /** Reject tag names git could read as an option or that are not plain ref names. */
 function assertTagName(tag) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(tag)) {
@@ -347,10 +356,29 @@ async function hashSkillAtTag(root, tag, name) {
   }
 }
 
+/**
+ * The fields of a template lock entry that `write` would not have written. `make
+ * init` copies the entry into a new repo, whose nightly skills update then follows
+ * `source`: an entry naming another repo is unsafe however right its hash is.
+ */
+function foreignFields(name, entry) {
+  const { ref: _ref, computedHash: _computedHash, ...actual } = entry;
+  const expected = templateEntry(name);
+  return [...new Set([...Object.keys(expected), ...Object.keys(actual)])].filter(
+    (key) => actual[key] !== expected[key],
+  );
+}
+
 /** Compare the template's locked skills with the tag or working tree; return the problems. */
 async function templateProblems(root, lock) {
   const problems = [];
   for (const [name, entry] of Object.entries(lock.skills)) {
+    const foreign = foreignFields(name, entry);
+    if (foreign.length > 0) {
+      problems.push(
+        `ENTRY ${name}: ${foreign.map((key) => `${key} is ${JSON.stringify(entry[key])}`).join(', ')}, not what \`make skills_lock\` writes`,
+      );
+    }
     if (typeof entry.ref === 'string') {
       assertTagName(entry.ref);
       await assertTagExists(root, entry.ref);
@@ -578,13 +606,8 @@ async function write(root, { tag }) {
         `${TEMPLATE_SKILLS_DIR}/${name} has no files${tag === null ? '' : ` at tag ${tag}`}`,
       );
     }
-    skills[name] = {
-      source: TEMPLATE_SOURCE,
-      ...(tag === null ? {} : { ref: tag }),
-      sourceType: 'github',
-      skillPath: `${TEMPLATE_SKILLS_DIR}/${name}/SKILL.md`,
-      computedHash,
-    };
+    const { source, ...rest } = templateEntry(name);
+    skills[name] = { source, ...(tag === null ? {} : { ref: tag }), ...rest, computedHash };
   }
   const lock = { version: LOCK_VERSION, skills };
   const lockPath = lockPathFor(root, { template: true });

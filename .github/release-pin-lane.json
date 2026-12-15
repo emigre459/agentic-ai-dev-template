@@ -1,0 +1,4 @@
+{
+  "description": "Release-pin lane (review_gate.py). review-gate passes the re-pin PR that release.yml opens after each release, without a review: only when one of `authors` both opened it and pushed its head, from a release-pin-vX.Y.Z branch of this repo into the default branch, and it only modifies .github/template-skills-lock.json. `make init` deletes this file.",
+  "authors": ["template-skills-update[bot]"]
+}

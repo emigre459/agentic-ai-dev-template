@@ -778,7 +778,7 @@ def test_want_gates_a_local_adapter_in_the_usual_order(
     monkeypatch.setattr(
         review_gate.reviewer_state, "collect_state", lambda r, p, a: state
     )
-    monkeypatch.setattr(review_gate, "_skills_update", lambda r, p, h: (h, None))
+    monkeypatch.setattr(review_gate, "_bot_lane", lambda r, p, h: (h, None))
     monkeypatch.setattr(review_gate, "_docs_only", lambda r, p, h: None)
     owners = ("failure", "CODEOWNERS approval missing")
     monkeypatch.setattr(review_gate, "ownership_gate_status", lambda r, p, h: owners)
@@ -787,6 +787,10 @@ def test_want_gates_a_local_adapter_in_the_usual_order(
     assert review_gate._want("o/r", 7, _adapter_obj())[1][0] == "success"
     monkeypatch.setattr(review_gate, "_docs_only", lambda r, p, h: ("success", "docs"))
     assert review_gate._want("o/r", 7, _adapter_obj())[1] == ("success", "docs")
+    monkeypatch.setattr(review_gate, "ownership_gate_status", lambda r, p, h: owners)
+    lane = ("success", "release-pin")
+    monkeypatch.setattr(review_gate, "_bot_lane", lambda r, p, h: (h, lane))
+    assert review_gate._want("o/r", 7, _adapter_obj())[1] == lane
 
 
 def _adapter_obj() -> Any:

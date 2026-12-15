@@ -391,6 +391,25 @@ never list a person: the lane trusts its `authors`, so a person on it could land
 unreviewed skill changes. A malformed file opts out. A person may still need to
 resolve a reviewer's thread, since the `main` ruleset requires every thread resolved.
 
+### `.github/release-pin-lane.json`: the template's release-pin lane
+
+Only the template has this file; `make init` deletes it. The template's `main`
+requires `review-gate`, and the re-pin PR that `release.yml` opens after each release
+("Cutting a release") has no agent behind it to record a review. The file names the
+bot that opens it, and `review-gate` passes that PR as `release-pin: template skills
+lock only, no review required`. The branch and path are fixed in `review_gate.py`, so
+editing the file can't widen them. The PR must:
+
+- be opened by one of the file's `authors`, with its head pushed by one of them;
+- go from a `release-pin-vX.Y.Z` branch in this repo (never a fork) into `main`;
+- modify `.github/template-skills-lock.json`, and nothing else.
+
+A push by anyone else, the Update branch button included, takes the PR out of the
+lane. Only a run on `main` can mint the bot's token (the `skills-update`
+environment), and the required `skills drift` check holds the lock's content: every
+entry must name this repo as its source and match the hash at its release tag. Never
+list a person in `authors`.
+
 ### `.agents/skill-config/<skill>.md`: notes for one skill
 
 Optional, one file per skill, named after the skill's folder. The skill reads it
@@ -713,6 +732,10 @@ as a network error, fails the check rather than passing it: re-run the job. In t
 template the check runs offline instead, against its own skills and its own lock,
 `.github/template-skills-lock.json`.
 
+Here it also fails an entry that `make skills_lock` would not have written
+(`ENTRY <skill>`: another `source`, path or field), since `make init` copies each entry
+into a new repo, whose nightly update then follows its `source`.
+
 Here it also runs `skills-lock.mjs lag`, which asks GitHub for the latest published
 release and compares it with the ref in the lock:
 
@@ -814,7 +837,8 @@ inherit it. Each release also gets a follow-up, the re-pin: the `re-pin skills` 
 in `release.yml` runs after `publish release`, runs `make skills_lock TAG=vX.Y.Z` on a
 `release-pin-vX.Y.Z` branch (recording the tag and hashes in
 `.github/template-skills-lock.json`), opens the PR "Pin the template's skills to
-vX.Y.Z", turns on auto-merge, so it merges itself once the required checks pass, and
+vX.Y.Z", turns on auto-merge, so it merges itself once the required checks pass (the
+release-pin lane passes `review-gate` without a review), and
 closes older `release-pin-*` PRs. It skips when a strictly newer release exists.
 Repos made from the template start from that tag, with that file as their
 `skills-lock.json`. It is a separate step because the tag cannot exist before the

@@ -38,7 +38,9 @@ re-pin included, with no human involvement after the release OK.
   patch PR today; unchanged).
 - Making the re-pin PR pass a required review. The template's live `main` ruleset
   requires no approving review and no `review-gate`; a repo that adds one would
-  need its own lane for these PRs (not built here).
+  need its own lane for these PRs (not built here). *Update 2026-12-15 (#189): the
+  ruleset now requires `review-gate`, and `.github/release-pin-lane.json` is that
+  lane.*
 
 ## Anti-goals
 

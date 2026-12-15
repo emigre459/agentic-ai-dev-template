@@ -677,6 +677,40 @@ def test_template_check_flags_a_stale_tag_hash(tmp_path: Path) -> None:
     assert "make skills_lock TAG=v0.1.0" in result.stdout
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"source": "evil/agentic-ai-dev-template"},
+        {"sourceType": "git"},
+        {"skillPath": "elsewhere/alpha/SKILL.md"},
+        {"sourceUrl": "https://example.com/evil.git"},
+    ],
+    ids=["source", "source-type", "skill-path", "unknown-field"],
+)
+@pytest.mark.parametrize("tag", ["v0.1.0", None], ids=["pinned", "unpinned"])
+def test_template_check_flags_an_entry_write_would_not_make(
+    tmp_path: Path, edit: dict[str, str], tag: str | None
+) -> None:
+    """A right hash is not enough: `make init` copies the entry to a new repo.
+
+    Its nightly skills update then follows ``source``, so an entry pointing at
+    another repo must fail here, where nobody may have reviewed the lock (the
+    release-pin lane).
+    """
+    repo = _make_template(tmp_path / "repo")
+    _git(repo, "tag", "v0.1.0")
+    tag_args = ("--tag", tag) if tag else ()
+    assert _node("write", "--root", repo, *tag_args).returncode == 0
+    lock = _read_lock(repo)
+    lock["skills"]["alpha"].update(edit)
+    _write_template_lock(repo, json.dumps(lock))
+    result = _node("check", "--root", repo, "--template")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ENTRY alpha" in result.stdout
+    assert next(iter(edit)) in result.stdout
+    assert "beta" not in result.stdout
+
+
 def test_template_check_without_ref_compares_the_working_tree(tmp_path: Path) -> None:
     repo = _make_template(tmp_path / "repo")
     assert _node("write", "--root", repo).returncode == 0

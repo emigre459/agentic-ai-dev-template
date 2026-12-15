@@ -56,6 +56,9 @@ def test_initialize_python_promotes_and_prunes(template_tree: Path) -> None:
     # the template's own release config (its release-scope check) is not a
     # new repo's: removed, and the folder too once nothing else is in it
     assert not (template_tree / ".agents" / "skill-config").exists()
+    # the review gate's exemption for the template's own release bot: a new repo
+    # must not trust it
+    assert not (template_tree / ".github" / "release-pin-lane.json").exists()
     # AGENTS.md collapsed + filled
     agents = (template_tree / "AGENTS.md").read_text()
     assert "acme-svc" in agents
