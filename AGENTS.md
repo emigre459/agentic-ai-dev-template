@@ -24,6 +24,7 @@ Each rule is a Markdown file with frontmatter:
 | `.agents/rules/shared/no-hardcoded-waits.md` | always | Wait on the real event/state, not a fixed sleep; raw time only as the timeout, pacing through one named helper |
 | `.agents/rules/shared/pr-check-scope.md` | always | Full `make pr_check` only when the diff can break the suite; otherwise the light check (lint + covering tests) and CI as the gate |
 | `.agents/rules/shared/generalize-before-fixing.md` | always | Before planning, filing a card or writing a fix, run its checklist: fix the rule, not the instance |
+| `.agents/rules/shared/skills-stand-alone.md` | `.agents/skills/**` | A skill never reads another skill's rules or runs its scripts; calls to one say what to do when it isn't installed |
 | `.agents/rules/shared/*.md` | always / varies | Git, commit, issue-workflow, and meta conventions — read the directory |
 <!-- STACK:python -->
 | `.agents/rules/python/uv-python.md` | always | Use `uv` for all Python execution and dependency management |

@@ -44,9 +44,15 @@ bun run vitest run <the test files covering the change>  # React
 ```
 
 Add `make security` when the diff changes Python under `scripts/` or a skill's
-`scripts/` (the security scan covers them). Then push, open the PR, and wait for
-every required status on the PR with `resolve-pr-concerns`'
-`scripts/wait_for_pr_checks.py`; a "ready" claim cites those actual results.
+`scripts/` (the security scan covers them). Then push, open the PR and check
+`gh pr view --json mergeable,mergeStateStatus`: a conflicting PR runs no CI, so on
+`CONFLICTING` or `DIRTY` catch it up first, and on `UNKNOWN` read it again. Then wait
+for every required status on the PR with `gh pr checks --watch` (or
+`resolve-pr-concerns`' `wait_for_pr_checks.py` when that skill is installed). "No
+checks reported" is not green: right after a push they haven't registered yet, so read
+the merge state again and re-run. When none have registered after about 10 minutes on a
+PR that doesn't conflict, stop waiting and report that no CI ran. A "ready" claim cites
+those actual results.
 
 When unsure which list a file belongs to, run the full check.
 

@@ -67,8 +67,21 @@ def test_rule_lists_full_check_paths(path: str) -> None:
 
 def test_rule_names_its_wait_and_lock_helpers() -> None:
     text = RULE.read_text(encoding="utf-8")
-    assert "wait_for_pr_checks.py" in text
+    assert "gh pr checks --watch" in text
+    assert (
+        "`resolve-pr-concerns`' `wait_for_pr_checks.py` when that skill is installed"
+        in text
+    )
     assert "single_flight.py" in text
+    flat = " ".join(text.split())
+    # A conflicting PR runs no CI, so a bare wait would never end. GitHub reports the
+    # conflict as `mergeable` CONFLICTING and as `mergeStateStatus` DIRTY.
+    assert "`gh pr view --json mergeable,mergeStateStatus`" in flat
+    assert "`CONFLICTING` or `DIRTY`" in flat
+    assert "`UNKNOWN`" in flat
+    assert "not green" in flat
+    # A repo with no CI never registers a check, so the wait needs an end.
+    assert "after about 10 minutes" in flat and "no CI ran" in flat
 
 
 def test_agents_md_routes_the_rule() -> None:

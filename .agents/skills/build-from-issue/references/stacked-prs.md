@@ -12,8 +12,7 @@ carries the layer split and the user approves or overrides it at plan review; a 
 that doesn't stack says why. Big work is never built as one branch and split
 afterward. This file covers this skill's side: whether to stack, how to split, the
 plan's `## Stack` section, building and finalizing. Once the PRs exist,
-`resolve-pr-concerns` drives the stack's review, CI and landing (its own
-`references/stacked-prs.md`).
+`resolve-pr-concerns` drives the stack's review, CI and landing.
 
 ## Contents
 
@@ -94,11 +93,12 @@ stops at plan review for a card split via `/plan-issues`; it is not built as one
 - **Tests go in the same layer as the code they test.** A docs-only top layer is
   fine.
 - **Don't pad layers.** Aim for a few hundred to roughly 1.5k changed lines each.
-- **Every layer must be one the reviewer can review.** A layer over the configured
-  reviewer's file limit (`resolve-pr-concerns`' `references/reviewers/<active>.md`
-  or the adapter's repo-owned `notes` file says if it has one) can't get `review-gate`
-  green, and a stack can't be merged with a ruleset bypass. Land such a change as its
-  own PR first and build the stack on top of it.
+- **Every layer must be one the reviewer can review.** Keep each layer under 300
+  changed files, the smallest per-review cap among the template's bundled reviewers,
+  unless the adapter's repo-owned `notes` file names its own limit. A layer over the
+  configured reviewer's file limit can't get `review-gate` green, and a stack can't be
+  merged with a ruleset bypass. Land such a change as its own PR first and build the
+  stack on top of it.
 - **Prefer one new test file per layer** when several layers would append tests to the
   same file: same-file appends conflict on every restack.
 
@@ -216,8 +216,17 @@ permission** for this stack. The whole stack lands from its top PR
   to the new base and **rebased onto it before it lands** (a stack-aware merge does
   this; `gh stack sync` updates the local branches afterwards).
 
-`resolve-pr-concerns`' own `references/stacked-prs.md` has the details (fixing a
-layer, catching up with the trunk, recovering a layer that wasn't retargeted).
+**Fixing a layer:** commit on the layer that owns the code (`gh stack checkout
+<branch>`), then `gh stack rebase --upstack --no-trunk` and `gh stack push`. Catching
+up with the trunk is Gotcha 1.
+
+**A lower layer landed but the next PR wasn't retargeted** (its base still names the
+merged branch, and landing fails on a base conflict): only under the landing
+permission or at the user's direction, reopen any closed layer, run `gh stack sync`,
+then `gh stack unstack`, `gh pr edit <next-PR> --base main` and `gh stack link <PRs
+bottom-to-top>` (GitHub refuses to change a stacked PR's base). A base change starts
+no CI run, so push a new commit to that layer and restack. Never delete the merged
+branch to force a retarget: GitHub closes the PR above it instead.
 
 ## Gotchas
 

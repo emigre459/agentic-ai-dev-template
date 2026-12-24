@@ -63,6 +63,16 @@ fuzzy idea / problem domain
 * **GitHub CLI / API** → `gh` for issues, project boards, labels; `gh api` for the dependencies endpoint and any beta surfaces (sub-issues). When GraphQL is unavailable (e.g. a sandboxed or cloud harness proxy), every step runs as `gh api` REST — see "REST-only fallback."
 * **User decisions** → `AskUserQuestion` for every irreversible action (epic creation, card creation, closure approval, new-label creation).
 
+## When a called skill isn't installed
+
+A called skill is missing when it isn't listed by the harness (or its folder is absent from the skills directory). Then do that step as its row says. For a missing `superpowers:` skill, recommend installing the `superpowers` plugin in the harness (no command: plugin installs differ per harness).
+
+| Called skill | Without it |
+|---|---|
+| `superpowers:using-git-worktrees` | `git worktree add -b <branch> <path> origin/main` (or the harness's native worktree tool, such as `EnterWorktree`). |
+| `superpowers:finishing-a-development-branch` | Tell the user to remove the worktree with `git worktree remove <path>` once its branch is pushed or no longer needed. |
+| `context7-mcp` | Read the library's current docs another way (its docs site or source) before drafting, and say which version you read. |
+
 ## Core rules (encoded directly — read these first)
 
 The skill enforces these rules. They are NOT memory references — they are the actual rules:
