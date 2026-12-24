@@ -41,7 +41,7 @@ jobs:
       tag: ${{ steps.drafter.outputs.tag_name }}
     steps:
       # Resolve the version release-drafter would publish, writing nothing.
-      - uses: release-drafter/release-drafter@v7
+      - uses: release-drafter/release-drafter@v8
         id: preview
         with:
           commitish: main
@@ -95,7 +95,7 @@ jobs:
             exit 1
           fi
           echo "Tag ${APPROVED_VERSION} is at main's head (${main_sha})."
-      - uses: release-drafter/release-drafter@v7
+      - uses: release-drafter/release-drafter@v8
         id: drafter
         with:
           commitish: main
