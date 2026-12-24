@@ -23,10 +23,12 @@ merging: the required CI checks and review still gate every PR.
 - in the template repo itself, also `scripts/` and `tests/template/conftest.py`
 
 Run it through the single-flight lock so parallel sessions queue instead of
-competing:
+competing, with the copy in any installed skill that ships it (`pr-check`,
+`build-from-issue`, `resolve-pr-concerns`, `upgrade-deps`), else `make pr_check`
+directly:
 
 ```bash
-python3 <resolve-pr-concerns skill dir>/scripts/single_flight.py suite -- make pr_check
+python3 <skill dir>/scripts/single_flight.py suite -- make pr_check
 ```
 
 ## Otherwise, the light check

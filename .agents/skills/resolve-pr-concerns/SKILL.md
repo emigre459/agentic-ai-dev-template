@@ -1,6 +1,7 @@
 ---
 name: resolve-pr-concerns
 description: Use whenever there is an open PR on the current branch and the user wants to drive it to merge-ready. Triggers on /resolve-pr-concerns, "address PR comments", "check PR feedback", "any reviewer findings?", "are we ready to merge?", "what's left on the PR?". Also invoke automatically as the wrap-up step after pushing changes that opened or updated a PR — reviewing bot feedback (the configured PR reviewer from .github/pr-reviewer.json, GitHub Copilot review, etc.), inline reviewer comments (humans), and any dependabot/Renovate/CI dependency PRs that could fold in.
+allowed-tools: Bash(python3 .agents/skills/resolve-pr-concerns/scripts/single_flight.py suite -- make pr_check)
 ---
 
 # Resolve PR Concerns
@@ -38,6 +39,8 @@ This skill exists because PRs accumulate signal from multiple sources (bots, hum
 ```bash
 python3 <skill-dir>/scripts/single_flight.py suite -- make pr_check
 ```
+
+With skills in the canonical `.agents/skills/`, run it from the repo root as `python3 .agents/skills/resolve-pr-concerns/scripts/single_flight.py suite -- make pr_check`, the exact command this skill's `allowed-tools` names (an absolute skill path matches no allow entry and prompts); if it still prompts, ask the user to add that command to the repo's `.claude/settings.json` `permissions.allow` (a settings change the user makes, never this skill, and never part of the branch).
 
 While it waits it names the session holding the lock; every worktree of the repo shares the one lock, and `SINGLE_FLIGHT=0` (or CI) runs the command unlocked. A fix whose diff qualifies for the light check in the `pr-check-scope` rule (nothing that can change what the whole suite sees: no code, config or shared test fixtures) runs that rule's light check instead, and CI's required checks stay the full gate; if the repo has no `pr-check-scope` rule, run the full `make pr_check`. The user-typed `pr-check` skill wraps the same command; `run-tests` wraps `make tests`. **`make tests` is not a substitute**: it is the fast iteration target (no coverage gate, no security scan), so a green `make tests` says nothing about the gate. A merge-ready claim rests on the **actual terminal check results** (`wait_for_pr_checks.py`, `gh pr checks`, `merge_gate.py`), read fresh — never predicted from a local run.
 
