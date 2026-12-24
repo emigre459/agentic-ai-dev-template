@@ -1,5 +1,8 @@
 """Pin clean-up-kanban's drainable-epic rules (#114).
 
+The rules live in `clean-up-kanban/references/kanban-conventions.md`, which
+`plan-issues` and `build-from-issue` ship byte-identical copies of (#124).
+
 `plan-issues` and `build-from-issue` apply what these sections define: the
 configurable epic child cap and its recorded override, the definition-of-done
 (DoD) card, the ready-set exclusion that keeps the DoD → epic edge from blocking
@@ -11,7 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SKILL = REPO_ROOT / ".agents" / "skills" / "clean-up-kanban" / "SKILL.md"
+_CUK = REPO_ROOT / ".agents" / "skills" / "clean-up-kanban"
+SKILL = _CUK / "references" / "kanban-conventions.md"
 
 
 def _flat(text: str) -> str:

@@ -7,6 +7,7 @@ on which skills happen to be installed.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,11 @@ COPY_GROUPS: dict[str, tuple[str, ...]] = {
         f"{_SKILLS}/build-from-issue/scripts/single_flight.py",
         f"{_SKILLS}/pr-check/scripts/single_flight.py",
         f"{_SKILLS}/upgrade-deps/scripts/single_flight.py",
+    ),
+    "kanban-conventions": (
+        f"{_SKILLS}/clean-up-kanban/references/kanban-conventions.md",
+        f"{_SKILLS}/build-from-issue/references/kanban-conventions.md",
+        f"{_SKILLS}/plan-issues/references/kanban-conventions.md",
     ),
 }
 
@@ -98,3 +104,35 @@ def test_each_lock_skill_states_the_exact_relative_command(copy: str) -> None:
     # Widening access is the user's call: the skill asks, never edits settings.
     assert "ask the user to add that command" in body, skill
     assert "never this skill" in body, skill
+
+
+# The skills that apply the board rules, and the files where they cite them.
+_BOARD_RULE_CITERS = (
+    f"{_SKILLS}/build-from-issue/SKILL.md",
+    f"{_SKILLS}/build-from-issue/references/definition-of-done.md",
+    f"{_SKILLS}/plan-issues/SKILL.md",
+)
+_FOREIGN_SECTION = re.compile(r"clean-up-kanban`?\s*§")
+
+
+@pytest.mark.parametrize("path", _BOARD_RULE_CITERS)
+def test_board_skills_cite_their_own_conventions(path: str) -> None:
+    """A board skill reads the rules from its own copy, not from clean-up-kanban."""
+    text = (_REPO / path).read_text(encoding="utf-8")
+    assert "references/kanban-conventions.md" in text
+    foreign = _FOREIGN_SECTION.search(text)
+    assert foreign is None, f"cite `references/kanban-conventions.md` §N: {foreign}"
+    assert "clean-up-kanban/SKILL.md" not in text
+
+
+def test_in_flight_branch_pattern_keeps_the_agents_md_precedence() -> None:
+    """§7 resolves the branch pattern the way build-from-issue Step 1a does.
+
+    A branch-naming line in ``AGENTS.md`` wins over the skill-config section, so a
+    repo that names branches only there still has its in-flight branches found.
+    """
+    text = " ".join((_REPO / COPY_GROUPS["kanban-conventions"][0]).read_text().split())
+    assert (
+        "a branch-naming line in `AGENTS.md`, else the `## Branch pattern` section"
+        in text
+    )
